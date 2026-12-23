@@ -49,7 +49,7 @@ public static class RoslynEfCoreAnalyzer
                     parsed.RecordCreatedTable(tableName, line);
                     parsed.RecordDdl(line);
 
-                    InspectCreateTableColumns(invocation, tableName, database, constants, parsed);
+                    InspectCreateTableColumns(invocation, tableName, constants, parsed);
 
                     var constraintsArg = GetArgument(args, "constraints", -1);
                     var keys = constraintsArg?.Expression.DescendantNodes()
@@ -64,7 +64,7 @@ public static class RoslynEfCoreAnalyzer
                             && !IsExplicitlyNonClustered(key)
                             && keyCols.Count > 0
                             && !string.IsNullOrEmpty(keyCols[0])
-                            && parsed.IsNonSequentialGuidColumn(tableName, keyCols[0]))
+                            && parsed.IsRandomGuidColumn(tableName, keyCols[0]))
                         {
                             var pkLine = key.GetLocation().GetMappedLineSpan().StartLinePosition.Line + 1;
                             parsed.ClusteredGuidKeys.Add(new ClusteredGuidKeyOp(tableName ?? string.Empty, keyCols[0]!, "PRIMARY KEY", pkLine));
@@ -119,10 +119,11 @@ public static class RoslynEfCoreAnalyzer
                     var typeSpec = ColumnTypeSpec.TryParse(typeArg);
                     parsed.RecordColumnType(tableName, colName, typeSpec);
 
-                    if (IsSqlServerGuidColumn(invocation, typeArg, database) && !ContainsNewSequentialId(defaultSql))
-                        parsed.RecordNonSequentialGuidColumn(tableName, colName);
+                    var volatileFunction = ExtractVolatileDefaultSql(defaultSql);
+                    if (volatileFunction == "NEWID()")
+                        parsed.RecordRandomGuidColumn(tableName, colName);
 
-                    var volatileDefault = isNotNull ? ExtractVolatileDefaultSql(defaultSql) : null;
+                    var volatileDefault = isNotNull ? volatileFunction : null;
 
                     parsed.AddColumns.Add(new AddColumnOp(tableName, colName, isNotNull, hasDefault, isUnboundedMax, line, VolatileDefaultFunction: volatileDefault, TypeSpec: typeSpec));
                     parsed.RecordDdl(line);
@@ -135,16 +136,15 @@ public static class RoslynEfCoreAnalyzer
                     var tableName = GetStringArg(args, "table", 1, constants);
                     var typeArg = GetStringArg(args, "type", -1, constants);
                     var newSpec = ColumnTypeSpec.TryParse(typeArg);
-                    var hasNarrowing = EfCoreColumnChange.TryDescribeNarrowing(invocation, out var narrowingDetail);
 
-                    if (!EfCoreColumnChange.IsMetadataOnly(invocation, database) || hasNarrowing)
+                    if (!EfCoreColumnChange.IsMetadataOnly(invocation, database))
                     {
                         parsed.AlterColumns.Add(new AlterColumnOp(
                             tableName,
                             colName,
                             line,
                             NewTypeSpec: newSpec,
-                            ExplicitNarrowingDetail: hasNarrowing ? narrowingDetail : null));
+                            NarrowingDetail: EfCoreColumnChange.FindNarrowing(invocation)));
                     }
                     parsed.RecordDdl(line);
                     break;
@@ -158,7 +158,7 @@ public static class RoslynEfCoreAnalyzer
                     foreach (var c in cols)
                         parsed.RecordIndexedColumn(tableName, c);
 
-                    if (IsExplicitlyClustered(invocation) && cols.Count > 0 && parsed.IsNonSequentialGuidColumn(tableName, cols[0]))
+                    if (IsExplicitlyClustered(invocation) && cols.Count > 0 && parsed.IsRandomGuidColumn(tableName, cols[0]))
                     {
                         var idxLabel = string.IsNullOrEmpty(indexName) ? "CLUSTERED INDEX" : $"CLUSTERED INDEX '{indexName}'";
                         parsed.ClusteredGuidKeys.Add(new ClusteredGuidKeyOp(tableName ?? string.Empty, cols[0], idxLabel, line));
@@ -173,8 +173,7 @@ public static class RoslynEfCoreAnalyzer
                 {
                     var tableName = GetStringArg(args, "table", 1, constants);
                     var cols = GetStringOrStringArrayArg(args, "column", "columns", constants);
-                    var hasCascade = IsCascadeReferentialAction(GetArgument(args, "onDelete", -1));
-                    parsed.AddForeignKeys.Add(new AddForeignKeyOp(tableName, cols, line, HasCascadeDelete: hasCascade));
+                    parsed.AddForeignKeys.Add(new AddForeignKeyOp(tableName, cols, line));
                     parsed.RecordDdl(line);
                     break;
                 }
@@ -184,7 +183,7 @@ public static class RoslynEfCoreAnalyzer
                     var tableName = GetStringArg(args, "table", 1, constants);
                     var cols = GetStringOrStringArrayArg(args, "column", "columns", constants);
                     parsed.RecordKey(tableName, cols);
-                    if (!IsExplicitlyNonClustered(invocation) && cols.Count > 0 && parsed.IsNonSequentialGuidColumn(tableName, cols[0]))
+                    if (!IsExplicitlyNonClustered(invocation) && cols.Count > 0 && parsed.IsRandomGuidColumn(tableName, cols[0]))
                         parsed.ClusteredGuidKeys.Add(new ClusteredGuidKeyOp(tableName ?? string.Empty, cols[0], "PRIMARY KEY", line));
                     break;
                 }
@@ -223,7 +222,6 @@ public static class RoslynEfCoreAnalyzer
     private static void InspectCreateTableColumns(
         InvocationExpressionSyntax createTable,
         string? tableName,
-        EfCoreColumnChange.Database database,
         IReadOnlyDictionary<string, string> constants,
         ParsedMigration parsed)
     {
@@ -246,32 +244,10 @@ public static class RoslynEfCoreAnalyzer
             parsed.RecordColumnType(tableName, colName, ColumnTypeSpec.TryParse(typeArg));
 
             var defaultSql = GetStringArg(colArgs, "defaultValueSql", -1, constants);
-            if (IsSqlServerGuidColumn(colCall, typeArg, database) && !ContainsNewSequentialId(defaultSql))
-                parsed.RecordNonSequentialGuidColumn(tableName, colName);
+            if (ExtractVolatileDefaultSql(defaultSql) == "NEWID()")
+                parsed.RecordRandomGuidColumn(tableName, colName);
         }
     }
-
-    private static bool IsSqlServerGuidColumn(
-        InvocationExpressionSyntax columnCall,
-        string? typeArg,
-        EfCoreColumnChange.Database database)
-    {
-        if (typeArg is not null && typeArg.Equals("uniqueidentifier", StringComparison.OrdinalIgnoreCase))
-            return true;
-
-        if (database != EfCoreColumnChange.Database.SqlServer)
-            return false;
-
-        if (columnCall.Expression is MemberAccessExpressionSyntax { Name: GenericNameSyntax { TypeArgumentList.Arguments.Count: 1 } generic })
-        {
-            var clr = generic.TypeArgumentList.Arguments[0].ToString().TrimEnd('?');
-            return clr is "Guid" or "System.Guid";
-        }
-        return false;
-    }
-
-    private static bool ContainsNewSequentialId(string? defaultSql) =>
-        defaultSql is not null && defaultSql.Contains("NEWSEQUENTIALID", StringComparison.OrdinalIgnoreCase);
 
     private static string? ExtractVolatileDefaultSql(string? defaultSql)
     {
@@ -280,13 +256,6 @@ public static class RoslynEfCoreAnalyzer
         if (defaultSql.Contains("NEWSEQUENTIALID", StringComparison.OrdinalIgnoreCase)) return "NEWSEQUENTIALID()";
         if (defaultSql.Contains("RAND(", StringComparison.OrdinalIgnoreCase)) return "RAND()";
         return null;
-    }
-
-    private static bool IsCascadeReferentialAction(ArgumentSyntax? onDeleteArg)
-    {
-        if (onDeleteArg is null) return false;
-        var text = onDeleteArg.Expression.ToString();
-        return text.EndsWith(".Cascade", StringComparison.Ordinal) || text == "Cascade";
     }
 
     private static bool IsExplicitlyNonClustered(InvocationExpressionSyntax keyOrPk)

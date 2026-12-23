@@ -27,13 +27,13 @@ A migration that passes local testing on 50 rows can trigger a multi-minute `Sch
 // Looks harmless in code review, breaks production on deploy:
 protected override void Up(MigrationBuilder migrationBuilder)
 {
-    // 1. Breaks active blue/green pods still reading LegacyStatus (SMG002 — Sch-M + 500 errors)
+    // 1. Breaks active blue/green pods still reading LegacyStatus (SMG002: Sch-M + 500 errors)
     migrationBuilder.DropColumn(name: "LegacyStatus", table: "Orders");
 
     // 2. Fails or locks populated tables without a default + batched backfill (SMG004)
     migrationBuilder.AddColumn<string>(name: "TenantCode", table: "Orders", nullable: false);
 
-    // 3. Blocks concurrent writes during offline index build (SMG005 — Shared / Sch-M lock)
+    // 3. Blocks concurrent writes during offline index build (SMG005: Shared / Sch-M lock)
     migrationBuilder.Sql("CREATE INDEX IX_Orders_CreatedAt ON dbo.Orders (CreatedAtUtc);");
 }
 ```
@@ -63,7 +63,7 @@ Get real-time red/yellow squiggles in **Visual Studio, Rider, and VS Code** the 
 dotnet add package SqlMigrationGuard.Analyzers
 ```
 
-The analyzer covers **22 of the 30 rules** directly in C# and embedded `migrationBuilder.Sql(...)` calls (`SMG009`, `SMG011`, `SMG013`, `SMG014`, `SMG016`, `SMG023`, `SMG028`, and `SMG030` run in the CLI, CI gates, Core SDK, and MCP server).
+The analyzer covers **20 of the 28 rules** directly in C# and embedded `migrationBuilder.Sql(...)` calls (`SMG009`, `SMG011`, `SMG013`, `SMG014`, `SMG016`, `SMG021`, `SMG023`, and `SMG028` run in the CLI, CI gates, Core SDK, and MCP server).
 
 ### 2. From the Terminal (`.NET` Global CLI & `--idempotent` SQL Bundles)
 ```bash
@@ -131,8 +131,8 @@ Emits native `##vso[task.logissue type=error|warning;sourcepath=...;linenumber=.
 | `analyze_migration_snippet` | Statically analyze an EF Core C# or raw SQL snippet in memory | `code` *(optional `kind`, `dialect`, `engineEdition`, `protectedTables`)* |
 | `plan_safe_migration` | Generate step-by-step Expand-Backfill-Contract remediation SQL for a snippet | `code` |
 | `create_migration_baseline` | Fingerprint existing legacy hazards into `.sqlguard.baseline.json` | `path` |
-| `explain_rule` | Return full documentation, DB lock impact, and Expand-Contract phases for `SMG001`–`SMG030` | `ruleId` |
-| `list_safety_rules` | Return all 30 rules with severities, dialects, and DB lock impact | *(none)* |
+| `explain_rule` | Return full documentation, DB lock impact, and Expand-Contract phases for `SMG001`–`SMG028` | `ruleId` |
+| `list_safety_rules` | Return all 28 rules with severities, dialects, and DB lock impact | *(none)* |
 
 </details>
 
@@ -162,7 +162,7 @@ sqlguard baseline ./Migrations
 
 This creates `.sqlguard.baseline.json` with SHA-256 fingerprints of existing historical findings. Commit it to Git:
 - **Day-1 CI goes green immediately** (existing migrations are baselined).
-- **Every new or modified migration** is strictly checked against all 30 rules.
+- **Every new or modified migration** is strictly checked against all 28 rules.
 
 ---
 
@@ -198,7 +198,7 @@ Optional, and auto-discovered from your repo root (with full JSON Schema autocom
 
 ---
 
-## All 30 Safety Rules & Database Lock Impact
+## All 28 Safety Rules & Database Lock Impact
 
 Interactive filter, playground & Expand-Contract guides: **[pratikcghag.github.io/SqlMigrationGuard](https://pratikcghag.github.io/SqlMigrationGuard/)**
 
@@ -209,7 +209,7 @@ Interactive filter, playground & Expand-Contract guides: **[pratikcghag.github.i
 | `SMG003` | **Error** | All | `Sch-M` / `ACCESS EXCLUSIVE` | `TRUNCATE TABLE` in migration script or `migrationBuilder.Sql(...)` |
 | `SMG004` | **Error** | All | `Sch-M` / `ACCESS EXCLUSIVE` | Non-nullable column added without `defaultValue` / `DEFAULT` *(skips new tables)* |
 | `SMG005` | **Warning** | SQL Server | `Shared (S)` / `Sch-M` | `CREATE INDEX` without `WITH (ONLINE = ON)` *(edition-aware)* |
-| `SMG006` | **Warning** | All | `Sch-M` / `ACCESS EXCLUSIVE` | `ALTER COLUMN` / `AlterColumn<...>` lock & table-rebuild hazard *(skips metadata-only changes)* |
+| `SMG006` | **Warning** | All | `Sch-M` / `ACCESS EXCLUSIVE` | `ALTER COLUMN` / `AlterColumn<...>` lock & table-rebuild hazard; says so when the change also makes the column smaller *(skips metadata-only changes)* |
 | `SMG007` | **Warning** | All | Table-Scan Lock Escalation | Foreign key added without a matching index *(cross-migration timeline aware)* |
 | `SMG008` | **Warning** | All | `Sch-M` & Rolling-Deploy Crash | In-place `RenameTable` / `RenameColumn` / `sp_rename` |
 | `SMG009` | **Warning** | PostgreSQL | `SHARE` (blocks writes) | PostgreSQL `CREATE INDEX` without `CONCURRENTLY` |
@@ -224,16 +224,14 @@ Interactive filter, playground & Expand-Contract guides: **[pratikcghag.github.i
 | `SMG018` | **Warning** | All | Schema-Drift View Corruption | `SELECT *` inside `CREATE VIEW` or `INSERT ... SELECT` |
 | `SMG019` | **Warning** | All | Permanent Write Amplification | Duplicate / redundant index on same table and columns across migrations |
 | `SMG020` | **Warning** | All | Heap Contention & CDC Block | `CREATE TABLE` missing `PRIMARY KEY` |
-| `SMG021` | **Warning** | All | `Sch-M` / `ACCESS EXCLUSIVE` | Column length narrowing or numeric precision/width reduction (`AlterColumn` / `ALTER COLUMN`) |
-| `SMG022` | **Warning** | SQL Server | B-Tree Page-Split Contention | Clustered `PRIMARY KEY` or index on random `UNIQUEIDENTIFIER` without `NEWSEQUENTIALID()` |
-| `SMG023` | **Warning** | PostgreSQL | `ACCESS EXCLUSIVE` Table Scan | PostgreSQL `SET NOT NULL` without pre-validated `CHECK (...) NOT VALID` constraint |
+| `SMG021` | **Warning** | PostgreSQL | `ACCESS EXCLUSIVE` (blocks reads) | PostgreSQL `REFRESH MATERIALIZED VIEW` or `REINDEX` without `CONCURRENTLY` |
+| `SMG022` | **Warning** | SQL Server | B-Tree Page Splits | Clustered `PRIMARY KEY` or index on a column filled by `DEFAULT NEWID()` *(quiet on EF Core keys, which are sequential)* |
+| `SMG023` | **Warning** | PostgreSQL | `ACCESS EXCLUSIVE` Table Scan | PostgreSQL `SET NOT NULL` without a validated `CHECK (col IS NOT NULL)` on that column |
 | `SMG024` | **Error** | SQL Server | Untrusted Constraint (`is_not_trusted`) | `NOCHECK CONSTRAINT` or `DISABLE TRIGGER` left disabled or re-enabled without `WITH CHECK` |
 | `SMG025` | **Warning** | SQL Server | `Sch-M` Full Page Rewrite | `NOT NULL` column added with non-deterministic default (`NEWID()`, `RAND()`) on existing table |
-| `SMG026` | **Warning** | All | `Sch-M` & Rolling-Deploy Crash | Destructive `DROP VIEW` / `DROP PROCEDURE` / `DROP FUNCTION` without replacement |
+| `SMG026` | **Info** | All | `Sch-M` & Rolling-Deploy Crash | Destructive `DROP VIEW` / `DROP PROCEDURE` / `DROP FUNCTION` without replacement |
 | `SMG027` | **Warning** | SQL Server | `Shared (S)` / `Sch-M` | `ALTER INDEX ... REBUILD` without `WITH (ONLINE = ON)` *(edition-aware)* |
 | `SMG028` | **Warning** | PostgreSQL | `ACCESS EXCLUSIVE` Full Rewrite | PostgreSQL `VACUUM FULL` or `CLUSTER` inside migration |
-| `SMG029` | **Warning** | All | Cross-Table `(X)` Lock Escalation | Foreign key with `ON DELETE CASCADE` (`ReferentialAction.Cascade`) added to existing table |
-| `SMG030` | **Warning** | PostgreSQL | `ACCESS EXCLUSIVE` (blocks reads) | PostgreSQL `REFRESH MATERIALIZED VIEW` or `REINDEX` without `CONCURRENTLY` |
 
 ---
 
@@ -260,7 +258,7 @@ sqlguard scan <path>       [--diff-base <git-ref>] [--config <file>] [--baseline
 sqlguard baseline <path>   [-o .sqlguard.baseline.json] [--config <file>] [--dialect <d>] [--engine <e>]
 sqlguard plan <path>       [--diff-base <git-ref>] [--format markdown|json]
 sqlguard init              [--dialect all|sqlserver|postgresql] [--engine <edition>] [--github-action] [--azure-pipelines] [--force]
-sqlguard rules             Print all 30 rules with severities, DB lock impact, and remediation guidance
+sqlguard rules             Print all 28 rules with severities, DB lock impact, and remediation guidance
 sqlguard mcp               Start JSON-RPC 2.0 stdio Model Context Protocol server
 ```
 

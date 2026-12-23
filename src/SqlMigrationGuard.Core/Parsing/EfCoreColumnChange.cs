@@ -45,27 +45,22 @@ internal static class EfCoreColumnChange
         return found;
     }
 
-    public static bool TryDescribeNarrowing(InvocationExpressionSyntax alterColumn, out string detail)
-    {
-        detail = string.Empty;
+    public static string DescribeNarrowing(string from, string to) =>
+        $"It narrows the column from {from} to {to}, so check first that every existing value still fits.";
 
-        string? type = null, oldType = null, colName = null;
+    /// <summary>Says what an AlterColumn call cuts off, or null when the new column is at least as large as the old one.</summary>
+    public static string? FindNarrowing(InvocationExpressionSyntax alterColumn)
+    {
+        string? type = null, oldType = null;
         int? maxLength = null, oldMaxLength = null;
         int? precision = null, oldPrecision = null;
         int? scale = null, oldScale = null;
         string? oldClrType = null;
 
-        var args = alterColumn.ArgumentList.Arguments;
-        for (var i = 0; i < args.Count; i++)
+        foreach (var argument in alterColumn.ArgumentList.Arguments)
         {
-            var argument = args[i];
-            var name = argument.NameColon?.Name.Identifier.ValueText;
             var value = argument.Expression;
-
-            if (name == "name" || (name is null && i == 0))
-                colName = Text(value);
-
-            switch (name)
+            switch (argument.NameColon?.Name.Identifier.ValueText)
             {
                 case "type": type = Text(value); break;
                 case "oldType": oldType = Text(value); break;
@@ -81,48 +76,32 @@ internal static class EfCoreColumnChange
             }
         }
 
-        var targetLabel = string.IsNullOrEmpty(colName) ? "column" : $"column '{colName}'";
+        // The column itself stays the same size, for example NVARCHAR(MAX) with a smaller length limit in the model.
+        if (type is not null && string.Equals(type, oldType, StringComparison.OrdinalIgnoreCase)) return null;
 
         if (maxLength.HasValue && oldMaxLength.HasValue && maxLength.Value < oldMaxLength.Value)
-        {
-            detail = $"AlterColumn narrows {targetLabel} maxLength from {oldMaxLength.Value} to {maxLength.Value}, risking silent truncation or deployment failure.";
-            return true;
-        }
+            return DescribeNarrowing($"{oldMaxLength.Value}", $"{maxLength.Value}");
 
         if (precision.HasValue && oldPrecision.HasValue)
         {
             var newSc = scale ?? 0;
             var oldSc = oldScale ?? 0;
             if (precision.Value < oldPrecision.Value || newSc < oldSc || (precision.Value - newSc) < (oldPrecision.Value - oldSc))
-            {
-                detail = $"AlterColumn reduces {targetLabel} numeric precision/scale from ({oldPrecision.Value},{oldSc}) to ({precision.Value},{newSc}).";
-                return true;
-            }
+                return DescribeNarrowing($"precision ({oldPrecision.Value},{oldSc})", $"({precision.Value},{newSc})");
         }
 
         var newSpec = ColumnTypeSpec.TryParse(type);
         var oldSpec = ColumnTypeSpec.TryParse(oldType);
         if (newSpec is not null && oldSpec is not null && newSpec.IsNarrowingFrom(oldSpec))
-        {
-            detail = $"AlterColumn narrows {targetLabel} from '{oldSpec.DisplayName}' to '{newSpec.DisplayName}', risking data truncation and full-table scan.";
-            return true;
-        }
+            return DescribeNarrowing($"'{oldSpec.DisplayName}'", $"'{newSpec.DisplayName}'");
 
         if (maxLength.HasValue && oldSpec is { Category: "string", MaxLength: int.MaxValue } && newSpec is null)
-        {
-            detail = $"AlterColumn narrows {targetLabel} from unbounded '{oldSpec.DisplayName}' to maxLength {maxLength.Value}.";
-            return true;
-        }
+            return DescribeNarrowing($"'{oldSpec.DisplayName}'", $"{maxLength.Value}");
 
-        var newClrWidth = ClrNumericByteWidth(ExtractGenericTypeArg(alterColumn));
-        var oldClrWidth = ClrNumericByteWidth(oldClrType);
-        if (newClrWidth.HasValue && oldClrWidth.HasValue && newClrWidth.Value < oldClrWidth.Value)
-        {
-            detail = $"AlterColumn narrows {targetLabel} CLR type from '{oldClrType}' to '{ExtractGenericTypeArg(alterColumn)}', risking arithmetic overflow.";
-            return true;
-        }
-
-        return false;
+        var clrType = ExtractGenericTypeArg(alterColumn);
+        return ClrNumericByteWidth(clrType) < ClrNumericByteWidth(oldClrType)
+            ? DescribeNarrowing($"'{oldClrType}'", $"'{clrType}'")
+            : null;
     }
 
     public static bool IsMetadataOnly(InvocationExpressionSyntax alterColumn, Database database)

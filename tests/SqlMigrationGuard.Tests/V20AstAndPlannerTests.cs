@@ -13,12 +13,12 @@ public sealed class V20AstAndPlannerTests
     private readonly MigrationAnalyzer _analyzer = new();
 
     [Fact]
-    public void RuleCatalog_Has30AstBackedRules()
+    public void RuleCatalog_Has28AstBackedRules()
     {
-        Assert.Equal(30, RuleCatalog.All.Count);
+        Assert.Equal(28, RuleCatalog.All.Count);
         Assert.NotNull(RuleCatalog.FindById("SMG001"));
         Assert.NotNull(RuleCatalog.FindById("SMG020"));
-        Assert.NotNull(RuleCatalog.FindById("SMG030"));
+        Assert.NotNull(RuleCatalog.FindById("SMG028"));
     }
 
     [Fact]

@@ -12,8 +12,9 @@ public sealed class SchemaTimeline
     public Dictionary<string, string> IndexSignatures { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> IndexNameToSignature { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, ColumnTypeSpec> ColumnTypes { get; } = new(StringComparer.OrdinalIgnoreCase);
-    public HashSet<string> NonSequentialGuidColumns { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> RandomGuidColumns { get; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> ValidatedNotNullColumns { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, IReadOnlyList<string>> ConstraintNotNullColumns { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public bool IsColumnIndexed(string? tableName, string? columnName)
     {
@@ -31,19 +32,10 @@ public sealed class SchemaTimeline
         return !string.IsNullOrEmpty(key) && ColumnTypes.TryGetValue(key, out var spec) ? spec : null;
     }
 
-    public bool IsNonSequentialGuidColumn(string? tableName, string? columnName)
+    public bool IsRandomGuidColumn(string? tableName, string? columnName)
     {
         var key = ParsedMigration.BuildColumnKey(tableName, columnName);
-        return !string.IsNullOrEmpty(key) && NonSequentialGuidColumns.Contains(key);
-    }
-
-    public bool IsNotNullPreValidated(string? tableName, string? columnName)
-    {
-        var tbl = ParsedMigration.NormalizeIdentifier(tableName);
-        var col = ParsedMigration.NormalizeIdentifier(columnName);
-        if (string.IsNullOrEmpty(tbl)) return false;
-        return ValidatedNotNullColumns.Contains(tbl + ".*")
-            || (!string.IsNullOrEmpty(col) && ValidatedNotNullColumns.Contains(tbl + "." + col));
+        return !string.IsNullOrEmpty(key) && RandomGuidColumns.Contains(key);
     }
 
     public string? FindDuplicateIndexSource(string? tableName, IReadOnlyList<string> columns)
@@ -74,7 +66,7 @@ public sealed class SchemaTimeline
 
             KnownTables.Remove(normTbl);
             IndexedColumns.RemoveWhere(k => k.StartsWith($"{normTbl}.", StringComparison.OrdinalIgnoreCase));
-            NonSequentialGuidColumns.RemoveWhere(k => k.StartsWith($"{normTbl}.", StringComparison.OrdinalIgnoreCase));
+            RandomGuidColumns.RemoveWhere(k => k.StartsWith($"{normTbl}.", StringComparison.OrdinalIgnoreCase));
             ValidatedNotNullColumns.RemoveWhere(k => k.StartsWith($"{normTbl}.", StringComparison.OrdinalIgnoreCase));
 
             var droppedCols = ColumnTypes.Keys
@@ -103,7 +95,7 @@ public sealed class SchemaTimeline
             if (!string.IsNullOrEmpty(key))
             {
                 ColumnTypes.Remove(key);
-                NonSequentialGuidColumns.Remove(key);
+                RandomGuidColumns.Remove(key);
                 ValidatedNotNullColumns.Remove(key);
             }
         }
@@ -138,11 +130,20 @@ public sealed class SchemaTimeline
             }
         }
 
-        foreach (var ng in parsed.NonSequentialGuidColumns)
-            NonSequentialGuidColumns.Add(ng);
+        foreach (var ng in parsed.RandomGuidColumns)
+            RandomGuidColumns.Add(ng);
 
-        foreach (var vn in parsed.ValidatedNotNullColumns)
-            ValidatedNotNullColumns.Add(vn);
+        foreach (var constraint in parsed.ConstraintNotNullColumns)
+            ConstraintNotNullColumns[constraint.Key] = constraint.Value;
+
+        ValidatedNotNullColumns.UnionWith(parsed.ValidatedNotNullColumns);
+        foreach (var constraint in parsed.ValidatedConstraints)
+        {
+            if (!ConstraintNotNullColumns.TryGetValue(constraint, out var columns)) continue;
+            var table = constraint.Substring(0, constraint.IndexOf('.'));
+            foreach (var column in columns)
+                ValidatedNotNullColumns.Add(ParsedMigration.BuildColumnKey(table, column));
+        }
 
         foreach (var idx in parsed.IndexedColumns)
             IndexedColumns.Add(idx);

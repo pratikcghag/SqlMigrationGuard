@@ -142,9 +142,9 @@ public static class TSqlAstAnalyzer
                     var colName = col.ColumnIdentifier?.Value ?? string.Empty;
                     target.RecordColumnType(tableName, colName, ExtractSqlTypeSpec(col.DataType));
 
-                    var isNonSequentialGuid = IsUniqueIdentifierType(col.DataType) && !HasNewSequentialIdDefault(col);
-                    if (isNonSequentialGuid)
-                        target.RecordNonSequentialGuidColumn(tableName, colName);
+                    var isRandomGuid = FindVolatileDefaultFunction(col) == "NEWID()";
+                    if (isRandomGuid)
+                        target.RecordRandomGuidColumn(tableName, colName);
 
                     var columnKeys = col.Constraints.OfType<UniqueConstraintDefinition>().ToList();
                     if (columnKeys.Count > 0)
@@ -152,7 +152,7 @@ public static class TSqlAstAnalyzer
                     foreach (var pk in columnKeys.Where(c => c.IsPrimaryKey))
                     {
                         hasPk = true;
-                        if (pk.Clustered != false && isNonSequentialGuid)
+                        if (pk.Clustered != false && isRandomGuid)
                             target.ClusteredGuidKeys.Add(new ClusteredGuidKeyOp(tableName ?? string.Empty, colName, "PRIMARY KEY", pk.StartLine));
                     }
 
@@ -178,7 +178,7 @@ public static class TSqlAstAnalyzer
                     var keyCols = KeyColumns(key).ToList();
                     target.RecordKey(tableName, keyCols);
                     if (key.IsPrimaryKey && key.Clustered != false && keyCols.Count > 0 && !string.IsNullOrEmpty(keyCols[0])
-                        && target.IsNonSequentialGuidColumn(tableName, keyCols[0]))
+                        && target.IsRandomGuidColumn(tableName, keyCols[0]))
                     {
                         target.ClusteredGuidKeys.Add(new ClusteredGuidKeyOp(tableName ?? string.Empty, keyCols[0]!, "PRIMARY KEY", key.StartLine));
                     }
@@ -257,8 +257,9 @@ public static class TSqlAstAnalyzer
                     var typeSpec = ExtractSqlTypeSpec(col.DataType);
                     target.RecordColumnType(tableName, colName, typeSpec);
 
-                    if (IsUniqueIdentifierType(col.DataType) && !HasNewSequentialIdDefault(col))
-                        target.RecordNonSequentialGuidColumn(tableName, colName);
+                    var volatileFunction = FindVolatileDefaultFunction(col);
+                    if (volatileFunction == "NEWID()")
+                        target.RecordRandomGuidColumn(tableName, colName);
 
                     var isNotNull = col.Constraints.OfType<NullableConstraintDefinition>().Any(c => !c.Nullable);
                     var hasDefault = col.DefaultConstraint is not null
@@ -266,7 +267,7 @@ public static class TSqlAstAnalyzer
                         || col.ComputedColumnExpression is not null
                         || col.Constraints.OfType<DefaultConstraintDefinition>().Any();
                     var isMax = IsUnboundedMaxType(col.DataType);
-                    var volatileDefault = isNotNull ? FindVolatileDefaultFunction(col) : null;
+                    var volatileDefault = isNotNull ? volatileFunction : null;
 
                     target.AddColumns.Add(new AddColumnOp(
                         tableName,
@@ -293,7 +294,7 @@ public static class TSqlAstAnalyzer
                         var keyCols = KeyColumns(key).ToList();
                         target.RecordKey(tableName, keyCols);
                         if (key.IsPrimaryKey && key.Clustered != false && keyCols.Count > 0 && !string.IsNullOrEmpty(keyCols[0])
-                            && target.IsNonSequentialGuidColumn(tableName, keyCols[0]))
+                            && target.IsRandomGuidColumn(tableName, keyCols[0]))
                         {
                             target.ClusteredGuidKeys.Add(new ClusteredGuidKeyOp(tableName, keyCols[0]!, "PRIMARY KEY", key.StartLine));
                         }
@@ -302,8 +303,7 @@ public static class TSqlAstAnalyzer
                     if (constraint is ForeignKeyConstraintDefinition fk)
                     {
                         var cols = fk.Columns.Select(c => c.Value).ToList();
-                        var hasCascade = fk.DeleteAction == DeleteUpdateAction.Cascade;
-                        target.AddForeignKeys.Add(new AddForeignKeyOp(tableName, cols, fk.StartLine, HasCascadeDelete: hasCascade));
+                        target.AddForeignKeys.Add(new AddForeignKeyOp(tableName, cols, fk.StartLine));
                     }
                 }
             }
@@ -336,7 +336,7 @@ public static class TSqlAstAnalyzer
             foreach (var col in cols)
                 target.RecordIndexedColumn(tableName, col);
 
-            if (node.Clustered == true && cols.Count > 0 && target.IsNonSequentialGuidColumn(tableName, cols[0]))
+            if (node.Clustered == true && cols.Count > 0 && target.IsRandomGuidColumn(tableName, cols[0]))
             {
                 var idxLabel = string.IsNullOrEmpty(node.Name?.Value) ? "CLUSTERED INDEX" : $"CLUSTERED INDEX '{node.Name!.Value}'";
                 target.ClusteredGuidKeys.Add(new ClusteredGuidKeyOp(tableName ?? string.Empty, cols[0], idxLabel, node.StartLine));
@@ -614,12 +614,6 @@ public static class TSqlAstAnalyzer
             fragment.Accept(detector);
             return detector.Found;
         }
-
-        private static bool IsUniqueIdentifierType(DataTypeReference? dataType) =>
-            dataType is SqlDataTypeReference { SqlDataTypeOption: SqlDataTypeOption.UniqueIdentifier };
-
-        private static bool HasNewSequentialIdDefault(ColumnDefinition col) =>
-            string.Equals(FindDefaultFunctionName(col), "NEWSEQUENTIALID", StringComparison.OrdinalIgnoreCase);
 
         private static string? FindVolatileDefaultFunction(ColumnDefinition col)
         {

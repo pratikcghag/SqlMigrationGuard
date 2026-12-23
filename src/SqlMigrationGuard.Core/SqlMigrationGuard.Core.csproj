@@ -10,7 +10,7 @@
     <PackageId>SqlMigrationGuard.Core</PackageId>
     <Version>4.2.0</Version>
     <Authors>Pratik C. Ghag</Authors>
-    <Description>Embeddable Roslyn + Microsoft ScriptDom AST migration safety engine, 30-rule catalog with DB Lock-Impact metadata, EF Core --idempotent script tracker, cross-migration schema timeline, brownfield baseline store, and zero-downtime Expand-Contract planner for EF Core, SQL Server, and PostgreSQL.</Description>
+    <Description>Embeddable Roslyn + Microsoft ScriptDom AST migration safety engine, 28-rule catalog with DB Lock-Impact metadata, EF Core --idempotent script tracker, cross-migration schema timeline, brownfield baseline store, and zero-downtime Expand-Contract planner for EF Core, SQL Server, and PostgreSQL.</Description>
     <PackageTags>efcore;sqlserver;postgresql;migrations;roslyn;scriptdom;static-analysis;zero-downtime;library;sdk</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/pratikcghag/SqlMigrationGuard</PackageProjectUrl>

@@ -12,7 +12,7 @@
     <PackageId>SqlMigrationGuard.Analyzers</PackageId>
     <Version>4.2.0</Version>
     <Authors>Pratik C. Ghag</Authors>
-    <Description>Real-time Roslyn Analyzer and CodeFix provider for EF Core C# migrations, covering 22 of the 30 SqlMigrationGuard rules. Surfaces destructive schema hazards, DB lock risks, column narrowing, and zero-downtime Expand-Contract guidance directly in Visual Studio, Rider, VS Code, and dotnet build.</Description>
+    <Description>Real-time Roslyn Analyzer and CodeFix provider for EF Core C# migrations, covering 20 of the 28 SqlMigrationGuard rules. Surfaces destructive schema hazards, DB lock risks, column narrowing, and zero-downtime Expand-Contract guidance directly in Visual Studio, Rider, VS Code, and dotnet build.</Description>
     <PackageTags>efcore;roslyn;analyzer;codefix;migrations;sqlserver;postgresql;zero-downtime;static-analysis</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/pratikcghag/SqlMigrationGuard</PackageProjectUrl>

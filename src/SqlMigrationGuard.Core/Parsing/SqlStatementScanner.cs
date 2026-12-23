@@ -591,27 +591,27 @@ internal static class SqlStatementScanner
             if (isAdd) ReadAdd(action, found, table, withNoCheck, actionLine);
             else if (action.Accept("DROP")) ReadDropColumn(action, found, table, actionLine);
             else if (action.Accept("ALTER")) ReadAlterColumn(action, found, table, actionLine);
-            else if (action.Accept("VALIDATE") && action.Accept("CONSTRAINT")) found.RecordValidatedNotNull(table, null);
+            else if (action.Accept("VALIDATE") && action.Accept("CONSTRAINT")) found.RecordValidatedConstraint(table, action.ReadName());
             else if (action.Accept("RENAME") && !action.Peek("CONSTRAINT")) found.Renames.Add(new RenameOp("RENAME", table, actionLine));
         }
     }
 
     private static void ReadAdd(Cursor action, ParsedMigration found, string table, bool withNoCheck, int line)
     {
-        if (action.Accept("CONSTRAINT")) action.ReadName();
+        var constraintName = action.Accept("CONSTRAINT") ? action.ReadName() : null;
 
         if (action.Peek("FOREIGN") || action.Peek("CHECK") || action.Peek("PRIMARY") || action.Peek("UNIQUE") || action.Peek("EXCLUDE") || action.Peek("DEFAULT"))
         {
             var isPrimaryKeyOrDefault = action.Peek("PRIMARY") || action.Peek("DEFAULT");
             var skipsValidation = withNoCheck || action.Contains("NOT", "VALID");
             found.AddConstraints.Add(new AddConstraintOp(table, skipsValidation, isPrimaryKeyOrDefault, line));
+            found.RecordConstraint(table, constraintName, action.ReadNotNullCheck(), isValidated: !skipsValidation);
             if (action.Peek("PRIMARY") || action.Peek("UNIQUE"))
                 found.RecordKey(table, action.ReadColumnListAfter(action.Peek("PRIMARY") ? ["PRIMARY", "KEY"] : ["UNIQUE"]));
             if (action.Accept("FOREIGN", "KEY"))
             {
                 var cols = action.ReadColumnList();
-                var hasCascade = action.Contains("ON", "DELETE", "CASCADE");
-                found.AddForeignKeys.Add(new AddForeignKeyOp(table, cols, line, HasCascadeDelete: hasCascade));
+                found.AddForeignKeys.Add(new AddForeignKeyOp(table, cols, line));
             }
             return;
         }
@@ -648,6 +648,7 @@ internal static class SqlStatementScanner
         if (action.Contains("SET", "NOT", "NULL"))
         {
             found.PostgresSetNotNulls.Add(new PostgresSetNotNullOp(table, column ?? string.Empty, line));
+            return;
         }
 
         // Changing or dropping a default, or dropping NOT NULL, only touches metadata.
@@ -885,6 +886,30 @@ internal static class SqlStatementScanner
                 expectName = tokens[i].IsSymbol(',');
             }
             return columns;
+        }
+
+        /// <summary>
+        /// Reads CHECK (a IS NOT NULL AND b IS NOT NULL) as a, b, without moving the cursor.
+        /// Returns nothing for any other condition, because it does not prove that a column is non-null.
+        /// </summary>
+        public List<string> ReadNotNullCheck()
+        {
+            var columns = new List<string>();
+            var open = _position + 1;
+            if (!Peek("CHECK") || open >= tokens.Count || !tokens[open].IsSymbol('(')) return columns;
+
+            var condition = tokens.Skip(open + 1)
+                .TakeWhile(t => t.Depth > tokens[open].Depth)
+                .Where(t => !t.IsSymbol('(') && !t.IsSymbol(')'))
+                .ToList();
+            var reader = new Cursor(condition);
+            do
+            {
+                if (reader.ReadName() is not { } column || !reader.Accept("IS", "NOT", "NULL")) return new List<string>();
+                columns.Add(column);
+            }
+            while (reader.Accept("AND"));
+            return reader.Current is null ? columns : new List<string>();
         }
 
         /// <summary>Reads the column list that follows the given words, without moving the cursor.</summary>

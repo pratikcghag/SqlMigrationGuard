@@ -124,16 +124,16 @@ public sealed record DropColumnOp(string? TableName, string? ColumnName, int Lin
 public sealed record DropIndexOp(string? IndexName, string? TableName, bool IsOnlineOrConcurrent, int LineNumber, bool FromEmbeddedSql = false);
 public sealed record TruncateTableOp(string TableName, int LineNumber, bool FromEmbeddedSql = false);
 public sealed record AddColumnOp(string TableName, string ColumnName, bool IsNotNull, bool HasDefaultOrIdentity, bool IsUnboundedMax, int LineNumber, bool FromEmbeddedSql = false, string? VolatileDefaultFunction = null, ColumnTypeSpec? TypeSpec = null);
-public sealed record AlterColumnOp(string? TableName, string? ColumnName, int LineNumber, bool FromEmbeddedSql = false, ColumnTypeSpec? NewTypeSpec = null, string? ExplicitNarrowingDetail = null);
+public sealed record AlterColumnOp(string? TableName, string? ColumnName, int LineNumber, bool FromEmbeddedSql = false, ColumnTypeSpec? NewTypeSpec = null, string? NarrowingDetail = null);
 public sealed record CreateIndexOp(string? IndexName, string? TableName, IReadOnlyList<string> Columns, bool HasOnlineOn, bool HasConcurrently, bool IsTSqlSyntax, int LineNumber, bool FromEmbeddedSql = false, bool IsPostgreSqlSyntax = false, bool ReplacesExisting = false);
-public sealed record AddForeignKeyOp(string? TableName, IReadOnlyList<string> Columns, int LineNumber, bool FromEmbeddedSql = false, bool HasCascadeDelete = false);
+public sealed record AddForeignKeyOp(string? TableName, IReadOnlyList<string> Columns, int LineNumber, bool FromEmbeddedSql = false);
 public sealed record RenameOp(string Kind, string? Target, int LineNumber, bool FromEmbeddedSql = false);
 public sealed record AddConstraintOp(string? TableName, bool IsWithNoCheck, bool IsPrimaryKeyOrDefault, int LineNumber, bool FromEmbeddedSql = false);
 public sealed record MutationOp(string Verb, string? TableName, bool HasWhereClause, bool HasBatchLimit, int LineNumber, bool FromEmbeddedSql = false);
 public sealed record DynamicSqlOp(string Form, int LineNumber, bool FromEmbeddedSql = false);
 public sealed record SelectStarOp(string Context, int LineNumber, bool FromEmbeddedSql = false);
 
-// v4.2 Enterprise Adoption operations (SMG021-SMG030)
+// Operations behind SMG021 to SMG028
 public sealed record ClusteredGuidKeyOp(string TableName, string ColumnName, string KeyKind, int LineNumber, bool FromEmbeddedSql = false);
 public sealed record PostgresSetNotNullOp(string TableName, string ColumnName, int LineNumber, bool FromEmbeddedSql = false);
 public sealed record DisabledConstraintOrTriggerOp(string Kind, string? TableName, string TargetName, bool ReEnabledUntrusted, int LineNumber, bool FromEmbeddedSql = false);
@@ -152,9 +152,13 @@ public sealed class ParsedMigration
     public Dictionary<string, int> CreatedTableLines { get; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> IndexedColumns { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, ColumnTypeSpec> DeclaredColumnTypes { get; } = new(StringComparer.OrdinalIgnoreCase);
-    public HashSet<string> NonSequentialGuidColumns { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> RandomGuidColumns { get; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> CreatedOrReplacedObjects { get; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> ValidatedNotNullColumns { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> ValidatedConstraints { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Columns that each added constraint ("table.name") proves to be non-null. Most constraints prove none.</summary>
+    public Dictionary<string, IReadOnlyList<string>> ConstraintNotNullColumns { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public List<MigrationBlockSpan> MigrationBlocks { get; } = [];
     public List<CreateTableOp> CreateTables { get; } = [];
@@ -251,19 +255,19 @@ public sealed class ParsedMigration
         return PriorTimeline?.FindColumnType(tableName, columnName);
     }
 
-    public void RecordNonSequentialGuidColumn(string? tableName, string? columnName)
+    public void RecordRandomGuidColumn(string? tableName, string? columnName)
     {
         var key = BuildColumnKey(tableName, columnName);
         if (!string.IsNullOrEmpty(key))
-            NonSequentialGuidColumns.Add(key);
+            RandomGuidColumns.Add(key);
     }
 
-    public bool IsNonSequentialGuidColumn(string? tableName, string? columnName)
+    public bool IsRandomGuidColumn(string? tableName, string? columnName)
     {
         var key = BuildColumnKey(tableName, columnName);
         if (string.IsNullOrEmpty(key)) return false;
-        return NonSequentialGuidColumns.Contains(key)
-            || PriorTimeline?.IsNonSequentialGuidColumn(tableName, columnName) == true;
+        return RandomGuidColumns.Contains(key)
+            || PriorTimeline?.IsRandomGuidColumn(tableName, columnName) == true;
     }
 
     public void RecordCreatedObject(string objectKind, string? objectName)
@@ -280,26 +284,47 @@ public sealed class ParsedMigration
             && CreatedOrReplacedObjects.Contains(objectKind.ToUpperInvariant() + ":" + norm);
     }
 
-    public void RecordValidatedNotNull(string? tableName, string? columnName)
+    public void RecordConstraint(string? tableName, string? constraintName, IReadOnlyList<string> notNullColumns, bool isValidated)
     {
-        var normTbl = NormalizeIdentifier(tableName);
-        if (string.IsNullOrEmpty(normTbl)) return;
-        if (string.IsNullOrEmpty(columnName))
-            ValidatedNotNullColumns.Add(normTbl + ".*");
-        else
-            ValidatedNotNullColumns.Add(normTbl + "." + NormalizeIdentifier(columnName));
+        var key = BuildColumnKey(tableName, constraintName);
+        if (!string.IsNullOrEmpty(key))
+            ConstraintNotNullColumns[key] = notNullColumns;
+        if (!isValidated) return;
+        foreach (var column in notNullColumns)
+            ValidatedNotNullColumns.Add(BuildColumnKey(tableName, column));
     }
 
+    public void RecordValidatedConstraint(string? tableName, string? constraintName)
+    {
+        var key = BuildColumnKey(tableName, constraintName);
+        if (!string.IsNullOrEmpty(key))
+            ValidatedConstraints.Add(key);
+    }
+
+    /// <summary>
+    /// True when a validated CHECK already proves the column holds no NULL, so SET NOT NULL skips the table scan.
+    /// A constraint validated here but never seen being added could cover any column, so it gets the benefit of the doubt.
+    /// </summary>
     public bool IsNotNullPreValidated(string? tableName, string? columnName)
     {
-        var normTbl = NormalizeIdentifier(tableName);
-        var normCol = NormalizeIdentifier(columnName);
-        if (string.IsNullOrEmpty(normTbl)) return false;
-        if (ValidatedNotNullColumns.Contains(normTbl + ".*"))
+        var key = BuildColumnKey(tableName, columnName);
+        if (string.IsNullOrEmpty(key)) return false;
+        if (ValidatedNotNullColumns.Contains(key) || PriorTimeline?.ValidatedNotNullColumns.Contains(key) == true)
             return true;
-        if (!string.IsNullOrEmpty(normCol) && ValidatedNotNullColumns.Contains(normTbl + "." + normCol))
-            return true;
-        return PriorTimeline?.IsNotNullPreValidated(tableName, columnName) == true;
+
+        var tablePrefix = NormalizeIdentifier(tableName) + ".";
+        foreach (var constraint in ValidatedConstraints)
+        {
+            if (!constraint.StartsWith(tablePrefix, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!ConstraintNotNullColumns.TryGetValue(constraint, out var columns)
+                && PriorTimeline?.ConstraintNotNullColumns.TryGetValue(constraint, out columns) != true)
+            {
+                return true;
+            }
+            if (columns!.Any(c => string.Equals(BuildColumnKey(tableName, c), key, StringComparison.OrdinalIgnoreCase)))
+                return true;
+        }
+        return false;
     }
 
     public static string BuildColumnKey(string? tableName, string? columnName)
@@ -360,12 +385,11 @@ public sealed class ParsedMigration
             IndexedColumns.Add(idx);
         foreach (var ct in embedded.DeclaredColumnTypes)
             DeclaredColumnTypes[ct.Key] = ct.Value;
-        foreach (var ng in embedded.NonSequentialGuidColumns)
-            NonSequentialGuidColumns.Add(ng);
+        foreach (var ng in embedded.RandomGuidColumns)
+            RandomGuidColumns.Add(ng);
         foreach (var obj in embedded.CreatedOrReplacedObjects)
             CreatedOrReplacedObjects.Add(obj);
-        foreach (var vn in embedded.ValidatedNotNullColumns)
-            ValidatedNotNullColumns.Add(vn);
+        MergeConstraintsFrom(embedded);
 
         CreateTables.AddRange(embedded.CreateTables.Select(x => x with { LineNumber = MapLine(x.LineNumber), FromEmbeddedSql = true }));
         DropTables.AddRange(embedded.DropTables.Select(x => x with { LineNumber = MapLine(x.LineNumber), FromEmbeddedSql = true }));
@@ -414,12 +438,11 @@ public sealed class ParsedMigration
             if (!DeclaredColumnTypes.ContainsKey(ct.Key))
                 DeclaredColumnTypes[ct.Key] = ct.Value;
         }
-        foreach (var ng in other.NonSequentialGuidColumns)
-            NonSequentialGuidColumns.Add(ng);
+        foreach (var ng in other.RandomGuidColumns)
+            RandomGuidColumns.Add(ng);
         foreach (var obj in other.CreatedOrReplacedObjects)
             CreatedOrReplacedObjects.Add(obj);
-        foreach (var vn in other.ValidatedNotNullColumns)
-            ValidatedNotNullColumns.Add(vn);
+        MergeConstraintsFrom(other);
         foreach (var block in other.MigrationBlocks)
         {
             if (!MigrationBlocks.Any(b => string.Equals(b.MigrationId, block.MigrationId, StringComparison.OrdinalIgnoreCase) && b.StartLine == block.StartLine))
@@ -462,6 +485,14 @@ public sealed class ParsedMigration
         DdlStatementCount = Math.Max(DdlStatementCount, other.DdlStatementCount);
         if (other.FirstDdlLineNumber > 0 && (FirstDdlLineNumber == 0 || other.FirstDdlLineNumber < FirstDdlLineNumber))
             FirstDdlLineNumber = other.FirstDdlLineNumber;
+    }
+
+    private void MergeConstraintsFrom(ParsedMigration other)
+    {
+        ValidatedNotNullColumns.UnionWith(other.ValidatedNotNullColumns);
+        ValidatedConstraints.UnionWith(other.ValidatedConstraints);
+        foreach (var constraint in other.ConstraintNotNullColumns)
+            ConstraintNotNullColumns[constraint.Key] = constraint.Value;
     }
 
     /// <summary>Forgets every operation on the tables that match.</summary>

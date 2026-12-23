@@ -1,6 +1,6 @@
 # Contributing to SqlMigrationGuard
 
-Contributions are very welcome, especially new SQL Server, PostgreSQL and EF Core safety rules (`SMG021+`) and edge-case tests!
+Contributions are very welcome, especially new SQL Server, PostgreSQL and EF Core safety rules (`SMG029+`) and edge-case tests!
 
 ## Adding a New Safety Rule
 

@@ -491,7 +491,7 @@ static void PrintHelp()
           sqlguard baseline <path> [options]   Snapshot existing historical findings into .sqlguard.baseline.json
           sqlguard plan <path> [options]       Generate zero-downtime Expand-Contract plans for detected hazards
           sqlguard init [options]              Scaffold .sqlguard.json (and optional GitHub Actions / Azure Pipelines workflows)
-          sqlguard rules                       List all 30 safety rules (SMG001-SMG030) with DB Lock-Impact metadata
+          sqlguard rules                       List all 28 safety rules (SMG001-SMG028) with DB Lock-Impact metadata
           sqlguard mcp                         Start the JSON-RPC 2.0 stdio MCP server for AI coding agents
 
         Options for scan / plan:

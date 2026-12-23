@@ -37,16 +37,14 @@ public static class RuleCatalog
         new SelectStarInSchemaObjectRule(),
         new DuplicateIndexRule(),
         new MissingPrimaryKeyRule(),
-        new NarrowColumnDataLossRule(),
+        new PostgresNonConcurrentRefreshOrReindexRule(),
         new ClusteredGuidPrimaryKeyRule(),
         new PostgresSetNotNullWithoutCheckRule(),
         new DisabledConstraintOrTriggerRule(),
         new VolatileDefaultTableRewriteRule(),
         new DestructiveDropRoutineOrViewRule(),
         new OfflineIndexRebuildRule(),
-        new PostgresTableRewriteMaintenanceRule(),
-        new ForeignKeyCascadeDeleteRule(),
-        new PostgresNonConcurrentRefreshOrReindexRule()
+        new PostgresTableRewriteMaintenanceRule()
     ];
 
     public static IMigrationRule? FindById(string ruleId) =>
@@ -277,23 +275,44 @@ internal sealed class AlterColumnLockHazardRule : AstMigrationRule
         "SMG006",
         Severity.Warning,
         "ALTER COLUMN lock / table-rebuild hazard",
-        "Changing a column's data type, length, or nullability can trigger a full table scan or Sch-M / ACCESS EXCLUSIVE lock.",
+        "Changing a column's data type, length, or nullability can trigger a full table scan or Sch-M / ACCESS EXCLUSIVE lock. Making a column smaller also fails if an existing value no longer fits.",
         "Verify whether the change is metadata-only; for type changes on large tables, use an expand-and-contract shadow column.",
         "Sch-M / ACCESS EXCLUSIVE (blocks reads + writes)");
 
     public override IEnumerable<MigrationFinding> Evaluate(string filePath, string content, MigrationFileKind kind, ParsedMigration parsed)
     {
+        var columnTypes = new Dictionary<string, ColumnTypeSpec>(parsed.DeclaredColumnTypes, StringComparer.OrdinalIgnoreCase);
         foreach (var op in parsed.AlterColumns)
         {
+            var narrowing = CompareWithEarlierType(op, parsed, columnTypes);
             if (parsed.WasTableCreatedEarlier(op.TableName, op.LineNumber))
                 continue;
 
             var detail = string.IsNullOrEmpty(op.ColumnName)
                 ? "Migration alters an existing column definition (verify lock duration on production row counts)."
                 : $"Migration alters existing column '{op.ColumnName}' (verify lock duration on production row counts).";
+            narrowing = op.NarrowingDetail ?? narrowing;
+            if (narrowing is not null)
+                detail += " " + narrowing;
             var finding = RuleCatalog.CreateFindingIfNotSuppressed(Metadata, filePath, content, op.LineNumber, detail, op.TableName, parsed);
             if (finding is not null) yield return finding;
         }
+    }
+
+    // Plain SQL states only the new type, so the old one comes from earlier statements and migrations.
+    private static string? CompareWithEarlierType(AlterColumnOp op, ParsedMigration parsed, Dictionary<string, ColumnTypeSpec> columnTypes)
+    {
+        var key = ParsedMigration.BuildColumnKey(op.TableName, op.ColumnName);
+        if (op.NewTypeSpec is null || string.IsNullOrEmpty(key))
+            return null;
+
+        if (!columnTypes.TryGetValue(key, out var earlier))
+            earlier = parsed.PriorTimeline?.FindColumnType(op.TableName, op.ColumnName);
+        columnTypes[key] = op.NewTypeSpec;
+
+        return earlier is not null && op.NewTypeSpec.IsNarrowingFrom(earlier)
+            ? EfCoreColumnChange.DescribeNarrowing($"'{earlier.DisplayName}'", $"'{op.NewTypeSpec.DisplayName}'")
+            : null;
     }
 }
 
@@ -718,59 +737,29 @@ internal sealed class MissingPrimaryKeyRule : AstMigrationRule
     }
 }
 
-internal sealed class NarrowColumnDataLossRule : AstMigrationRule
+internal sealed class PostgresNonConcurrentRefreshOrReindexRule : AstMigrationRule
 {
+    public override DatabaseDialect SupportedDialect => DatabaseDialect.PostgreSql;
+
     public override RuleMetadata Metadata { get; } = new(
         "SMG021",
         Severity.Warning,
-        "Column length narrowing or precision reduction",
-        "Shrinking a column's maximum length, numeric precision/scale, or integer width forces a full-table validation scan under an exclusive lock and aborts deployment if any row exceeds the smaller size.",
-        "Pre-check MAX(LEN(col)) in telemetry or expand-and-contract with a new validated column before dropping the wider column.",
-        "Sch-M / ACCESS EXCLUSIVE (full table scan + truncation failure)");
+        "PostgreSQL REFRESH MATERIALIZED VIEW or REINDEX without CONCURRENTLY",
+        "Running REFRESH MATERIALIZED VIEW or REINDEX without CONCURRENTLY acquires an ACCESS EXCLUSIVE lock on the target relation, blocking all production SELECT queries until completion.",
+        "Use REFRESH MATERIALIZED VIEW CONCURRENTLY (requires a UNIQUE index on the view) and REINDEX INDEX/TABLE CONCURRENTLY outside a transaction block.",
+        "ACCESS EXCLUSIVE (blocks all SELECT reads + writes)");
 
     public override IEnumerable<MigrationFinding> Evaluate(string filePath, string content, MigrationFileKind kind, ParsedMigration parsed)
     {
-        var runningTypes = new Dictionary<string, ColumnTypeSpec>(parsed.DeclaredColumnTypes, StringComparer.OrdinalIgnoreCase);
-
-        foreach (var op in parsed.AlterColumns)
+        foreach (var op in parsed.PostgresBlockingMaintenances)
         {
-            var colKey = ParsedMigration.BuildColumnKey(op.TableName, op.ColumnName);
-
-            if (parsed.WasTableCreatedEarlier(op.TableName, op.LineNumber))
-            {
-                if (!string.IsNullOrEmpty(colKey) && op.NewTypeSpec is not null)
-                    runningTypes[colKey] = op.NewTypeSpec;
+            if (op.Command == "REFRESH MATERIALIZED VIEW" && parsed.WasObjectCreatedOrReplaced("MATERIALIZED VIEW", op.TargetName))
                 continue;
-            }
 
-            if (!string.IsNullOrEmpty(op.ExplicitNarrowingDetail))
-            {
-                var finding = RuleCatalog.CreateFindingIfNotSuppressed(
-                    Metadata, filePath, content, op.LineNumber, op.ExplicitNarrowingDetail, op.TableName, parsed);
-                if (finding is not null) yield return finding;
-                if (!string.IsNullOrEmpty(colKey) && op.NewTypeSpec is not null)
-                    runningTypes[colKey] = op.NewTypeSpec;
-                continue;
-            }
-
-            if (op.NewTypeSpec is not null)
-            {
-                ColumnTypeSpec? prior = null;
-                if (!string.IsNullOrEmpty(colKey))
-                    runningTypes.TryGetValue(colKey, out prior);
-                prior ??= parsed.PriorTimeline?.FindColumnType(op.TableName, op.ColumnName);
-
-                if (prior is not null && op.NewTypeSpec.IsNarrowingFrom(prior))
-                {
-                    var detail = $"ALTER COLUMN narrows '{op.ColumnName}' on '{op.TableName}' from '{prior.DisplayName}' to '{op.NewTypeSpec.DisplayName}', risking silent truncation or deployment failure.";
-                    var finding = RuleCatalog.CreateFindingIfNotSuppressed(
-                        Metadata, filePath, content, op.LineNumber, detail, op.TableName, parsed);
-                    if (finding is not null) yield return finding;
-                }
-
-                if (!string.IsNullOrEmpty(colKey))
-                    runningTypes[colKey] = op.NewTypeSpec;
-            }
+            var target = string.IsNullOrEmpty(op.TargetName) ? "target object" : $"'{op.TargetName}'";
+            var detail = $"PostgreSQL {op.Command} on {target} omits CONCURRENTLY, blocking all concurrent SELECT queries with an ACCESS EXCLUSIVE lock.";
+            var finding = RuleCatalog.CreateFindingIfNotSuppressed(Metadata, filePath, content, op.LineNumber, detail, op.TargetName, parsed);
+            if (finding is not null) yield return finding;
         }
     }
 }
@@ -783,15 +772,15 @@ internal sealed class ClusteredGuidPrimaryKeyRule : AstMigrationRule
         "SMG022",
         Severity.Warning,
         "Clustered index or PRIMARY KEY on random UNIQUEIDENTIFIER",
-        "A clustered PRIMARY KEY or clustered index on a non-sequential UNIQUEIDENTIFIER (Guid) inserts rows at random B-tree pages, causing severe page-split fragmentation, page-latch contention, and inflated storage.",
-        "Use DEFAULT NEWSEQUENTIALID() / Guid.CreateVersion7(), make the GUID key NONCLUSTERED with a BIGINT IDENTITY clustered index, or suppress if intentional.",
+        "A clustered PRIMARY KEY or clustered index on a column filled by DEFAULT NEWID() inserts rows at random B-tree pages, causing page splits, fragmentation and extra log writes as the table grows.",
+        "Use DEFAULT NEWSEQUENTIALID(), or make the GUID key NONCLUSTERED and cluster on a BIGINT IDENTITY column. Guid.CreateVersion7() does not help, because SQL Server sorts by the last six bytes and those are random in version 7.",
         "B-Tree Page-Split Latch Contention & Write Amplification");
 
     public override IEnumerable<MigrationFinding> Evaluate(string filePath, string content, MigrationFileKind kind, ParsedMigration parsed)
     {
         foreach (var op in parsed.ClusteredGuidKeys)
         {
-            var detail = $"Table '{op.TableName}' defines a clustered {op.KeyKind} on UNIQUEIDENTIFIER column '{op.ColumnName}' without NEWSEQUENTIALID().";
+            var detail = $"Table '{op.TableName}' has a clustered {op.KeyKind} on column '{op.ColumnName}', which gets random values from DEFAULT NEWID().";
             var finding = RuleCatalog.CreateFindingIfNotSuppressed(Metadata, filePath, content, op.LineNumber, detail, op.TableName, parsed);
             if (finding is not null) yield return finding;
         }
@@ -885,7 +874,7 @@ internal sealed class DestructiveDropRoutineOrViewRule : AstMigrationRule
 {
     public override RuleMetadata Metadata { get; } = new(
         "SMG026",
-        Severity.Warning,
+        Severity.Info,
         "Destructive DROP VIEW / PROCEDURE / FUNCTION without replacement",
         "Dropping a database view, stored procedure, or function in a forward migration without recreating it breaks active application instances that still query or execute it during rolling deployments.",
         "Prefer CREATE OR ALTER / CREATE OR REPLACE for updates, or decouple application callers in release vN before dropping the routine/view in release vN+1.",
@@ -953,61 +942,6 @@ internal sealed class PostgresTableRewriteMaintenanceRule : AstMigrationRule
             var target = string.IsNullOrEmpty(op.TableName) ? "database tables" : $"table '{op.TableName}'";
             var detail = $"PostgreSQL {op.Command} on {target} acquires an ACCESS EXCLUSIVE lock and rewrites the entire table.";
             var finding = RuleCatalog.CreateFindingIfNotSuppressed(Metadata, filePath, content, op.LineNumber, detail, op.TableName, parsed);
-            if (finding is not null) yield return finding;
-        }
-    }
-}
-
-internal sealed class ForeignKeyCascadeDeleteRule : AstMigrationRule
-{
-    public override RuleMetadata Metadata { get; } = new(
-        "SMG029",
-        Severity.Warning,
-        "Foreign key with ON DELETE CASCADE added to existing table",
-        "Adding ON DELETE CASCADE (ReferentialAction.Cascade) to an existing populated table risks accidental multi-table mass data deletion and lock escalation across child tables when a parent record is deleted.",
-        "Prefer ReferentialAction.Restrict / NoAction on high-volume tables and delete child batches explicitly in application workflows, or suppress if cascade deletion is intentional.",
-        "Cross-Table Exclusive (X) Lock Escalation & Cascade Deletion");
-
-    public override IEnumerable<MigrationFinding> Evaluate(string filePath, string content, MigrationFileKind kind, ParsedMigration parsed)
-    {
-        foreach (var op in parsed.AddForeignKeys)
-        {
-            if (!op.HasCascadeDelete)
-                continue;
-
-            if (parsed.WasTableCreatedEarlier(op.TableName, op.LineNumber))
-                continue;
-
-            var cols = op.Columns.Count > 0 ? string.Join(", ", op.Columns) : "foreign key";
-            var detail = $"Foreign key on '{op.TableName}' ({cols}) enables ON DELETE CASCADE on an existing table; verify cascade blast radius and lock escalation.";
-            var finding = RuleCatalog.CreateFindingIfNotSuppressed(Metadata, filePath, content, op.LineNumber, detail, op.TableName, parsed);
-            if (finding is not null) yield return finding;
-        }
-    }
-}
-
-internal sealed class PostgresNonConcurrentRefreshOrReindexRule : AstMigrationRule
-{
-    public override DatabaseDialect SupportedDialect => DatabaseDialect.PostgreSql;
-
-    public override RuleMetadata Metadata { get; } = new(
-        "SMG030",
-        Severity.Warning,
-        "PostgreSQL REFRESH MATERIALIZED VIEW or REINDEX without CONCURRENTLY",
-        "Running REFRESH MATERIALIZED VIEW or REINDEX without CONCURRENTLY acquires an ACCESS EXCLUSIVE lock on the target relation, blocking all production SELECT queries until completion.",
-        "Use REFRESH MATERIALIZED VIEW CONCURRENTLY (requires a UNIQUE index on the view) and REINDEX INDEX/TABLE CONCURRENTLY outside a transaction block.",
-        "ACCESS EXCLUSIVE (blocks all SELECT reads + writes)");
-
-    public override IEnumerable<MigrationFinding> Evaluate(string filePath, string content, MigrationFileKind kind, ParsedMigration parsed)
-    {
-        foreach (var op in parsed.PostgresBlockingMaintenances)
-        {
-            if (op.Command == "REFRESH MATERIALIZED VIEW" && parsed.WasObjectCreatedOrReplaced("MATERIALIZED VIEW", op.TargetName))
-                continue;
-
-            var target = string.IsNullOrEmpty(op.TargetName) ? "target object" : $"'{op.TargetName}'";
-            var detail = $"PostgreSQL {op.Command} on {target} omits CONCURRENTLY, blocking all concurrent SELECT queries with an ACCESS EXCLUSIVE lock.";
-            var finding = RuleCatalog.CreateFindingIfNotSuppressed(Metadata, filePath, content, op.LineNumber, detail, op.TargetName, parsed);
             if (finding is not null) yield return finding;
         }
     }

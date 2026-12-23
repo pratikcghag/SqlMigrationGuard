@@ -17,10 +17,10 @@
 1. **Real AST Parsers for C# and T-SQL + PostgreSQL Scanner:**
    - EF Core C# migrations (`Up(MigrationBuilder)`): parsed via `Microsoft.CodeAnalysis.CSharp` (Roslyn), including embedded `migrationBuilder.Sql(...)` strings, C# 11 multi-line raw string literals (`"""..."""`), `const string` SQL variables, and `nameof(...)`. Ignores `Down()`, `.Designer.cs`, and `ModelSnapshot.cs`.
    - Raw SQL scripts (`.sql`): parsed via `Microsoft.SqlServer.TransactSql.ScriptDom` (`TSql160Parser`). PostgreSQL syntax that ScriptDom rejects (including `DO $EF$ ... $EF$;` / `DO $$ ... $$;` anonymous migration blocks) is unwrapped and read by a built-in tokenizer and statement scanner with exact file line numbers.
-   - The Roslyn IDE analyzer covers 22 of the 30 rules (`SMG009`, `SMG011`, `SMG013`, `SMG014`, `SMG016`, `SMG023`, `SMG028`, and `SMG030` run in the CLI, GitHub Action, Azure DevOps gate, Core SDK, and MCP server).
+   - The Roslyn IDE analyzer covers 20 of the 28 rules (`SMG009`, `SMG011`, `SMG013`, `SMG014`, `SMG016`, `SMG021`, `SMG023`, and `SMG028` run in the CLI, GitHub Action, Azure DevOps gate, Core SDK, and MCP server).
 2. **Database Lock-Impact Metadata:** Every rule and finding includes exact database lock impact (`Sch-M`, `ACCESS EXCLUSIVE`, `SHARE`, `Row/Page -> Table Lock Escalation`, `Untrusted Constraint`) across CLI text, JSON, Markdown, sticky PR comments, SARIF, HTML reports, Azure DevOps annotations, and MCP tools.
 3. **EF Core `--idempotent` & Bundled SQL Script Tracking:** Automatically detects `__EFMigrationsHistory` blocks (`IF NOT EXISTS (SELECT * FROM [__EFMigrationsHistory] WHERE [MigrationId] = N'...')` in T-SQL and `DO $EF$ ... $EF$;` in PostgreSQL) and attributes every finding in a bundled `deploy.sql` artifact to its exact `MigrationId`, while isolating newly created table state per migration block.
-4. **Cross-Migration Schema Timeline:** Evaluates migrations in each folder chronologically so tables, column types, and indexes created in earlier migrations prevent false positives (`SMG004`, `SMG007`) and catch cross-file duplicate indexes (`SMG019`) and column length/precision narrowing (`SMG021`).
+4. **Cross-Migration Schema Timeline:** Evaluates migrations in each folder chronologically so tables, column types, and indexes created in earlier migrations prevent false positives (`SMG004`, `SMG007`) and catch cross-file duplicate indexes (`SMG019`) and name columns that get smaller (`SMG006`).
 5. **Brownfield Baselining (`sqlguard baseline`):** Generates `.sqlguard.baseline.json` with SHA-256 fingerprints of historical findings so legacy repositories pass CI on Day 1 while blocking new hazards.
 6. **Enterprise Governance (`.sqlguard.json`):**
    - `engineEdition`: `"azure-sql"`, `"sqlserver-enterprise"`, `"sqlserver-standard"` (prevents recommending unsupported `ONLINE = ON` on SQL Server Standard for `SMG005` and `SMG027`), `"postgresql-16"`.
@@ -46,38 +46,36 @@
 - `explain_rule`: `{ "ruleId": "SMG023" }`
 - `list_safety_rules`: `{}`
 
-## Rules (`SMG001`–`SMG030`)
+## Rules (`SMG001`–`SMG028`)
 
-- `SMG001` (Error, All): Destructive `DROP TABLE` / `DropTable` — `Sch-M / ACCESS EXCLUSIVE (irreversible data loss)`
-- `SMG002` (Error, All): Destructive `DROP COLUMN` / `DropColumn` — `Sch-M / ACCESS EXCLUSIVE (breaks active app pods)`
-- `SMG003` (Error, All): `TRUNCATE TABLE` in migration — `Sch-M / ACCESS EXCLUSIVE (blocks all reads + writes)`
-- `SMG004` (Error, All): Non-nullable column added without default on existing table — `Sch-M / ACCESS EXCLUSIVE (fails on populated tables)`
-- `SMG005` (Warning, SQL Server): `CREATE INDEX` without `WITH (ONLINE = ON)` — `Shared (S) / Sch-M Lock (blocks concurrent writes)`
-- `SMG006` (Warning, All): `ALTER COLUMN` / `AlterColumn` lock & rebuild hazard — `Sch-M / ACCESS EXCLUSIVE (blocks reads + writes)`
-- `SMG007` (Warning, All): Foreign key added without matching index — `Full Table Scan Lock Escalation on Parent Delete/Update`
-- `SMG008` (Warning, All): In-place `RenameTable` / `RenameColumn` / `sp_rename` — `Sch-M & Rolling-Deploy Runtime Error`
-- `SMG009` (Warning, PostgreSQL): PostgreSQL `CREATE INDEX` without `CONCURRENTLY` — `SHARE Lock (blocks INSERT / UPDATE / DELETE)`
-- `SMG010` (Error, All): Unbounded `UPDATE` / `DELETE` without `WHERE` — `Exclusive (X) Table Lock Escalation & Log Exhaustion`
-- `SMG011` (Warning, SQL Server): `ADD CONSTRAINT` without `WITH NOCHECK` — `Sch-M Lock (blocks reads + writes during validation)`
-- `SMG012` (Warning, SQL Server): Dynamic SQL (`sp_executesql` / `EXEC(...)`) — `Unbounded / Opaque Runtime Lock Surface`
-- `SMG013` (Info, SQL Server): Multi-statement transactional T-SQL missing `SET XACT_ABORT ON` — `Orphaned Open Transaction Lock Leak`
-- `SMG014` (Info, SQL Server): Transactional DDL missing `SET LOCK_TIMEOUT` — `Sch-M Wait Queue convoy (blocks all queued SELECTs)`
-- `SMG015` (Warning, All): `DROP INDEX` without `ONLINE = ON` / `CONCURRENTLY` — `Sch-M / ACCESS EXCLUSIVE (blocks reads + writes)`
-- `SMG016` (Warning, All): Unbatched `UPDATE` / `DELETE` backfill without `TOP` / batch limit — `Row/Page -> Exclusive (X) Table Lock Escalation`
-- `SMG017` (Info, All): Unbounded `NVARCHAR(MAX)` / `VARCHAR(MAX)` column — `LOB Off-Row Allocation & Memory Grant Inflation`
-- `SMG018` (Warning, All): `SELECT *` in `CREATE VIEW` or `INSERT ... SELECT` — `Schema-Drift View Binding & Column-Order Corruption`
-- `SMG019` (Warning, All): Duplicate / redundant index on same table and columns — `Permanent Write-Amplification & Page-Lock Contention`
-- `SMG020` (Warning, All): `CREATE TABLE` missing `PRIMARY KEY` — `Heap Forwarded-Record Contention & Replication Block`
-- `SMG021` (Warning, All): Column length narrowing or numeric precision/width reduction — `Sch-M / ACCESS EXCLUSIVE (full table scan + truncation failure)`
-- `SMG022` (Warning, SQL Server): Clustered `PRIMARY KEY` or index on random `UNIQUEIDENTIFIER` without `NEWSEQUENTIALID()` — `B-Tree Page-Split Latch Contention & Write Amplification`
-- `SMG023` (Warning, PostgreSQL): PostgreSQL `SET NOT NULL` without pre-validated `CHECK (...) NOT VALID` constraint — `ACCESS EXCLUSIVE (blocks reads + writes during full table scan)`
-- `SMG024` (Error, SQL Server): `NOCHECK CONSTRAINT` or `DISABLE TRIGGER` left disabled or re-enabled without `WITH CHECK` — `Untrusted Constraint (is_not_trusted = 1) / Integrity Bypass`
-- `SMG025` (Warning, SQL Server): `NOT NULL` column added with non-deterministic row-rewriting default (`NEWID()`, `RAND()`) — `Sch-M Lock (physically rewrites every data page)`
-- `SMG026` (Warning, All): Destructive `DROP VIEW` / `DROP PROCEDURE` / `DROP FUNCTION` without replacement — `Sch-M / ACCESS EXCLUSIVE (breaks active callers in rolling deploys)`
-- `SMG027` (Warning, SQL Server): `ALTER INDEX ... REBUILD` without `WITH (ONLINE = ON)` — `Shared (S) / Sch-M Lock (blocks writes; clustered blocks reads)`
-- `SMG028` (Warning, PostgreSQL): PostgreSQL `VACUUM FULL` or `CLUSTER` inside migration — `ACCESS EXCLUSIVE (full table rewrite; blocks all reads + writes)`
-- `SMG029` (Warning, All): Foreign key with `ON DELETE CASCADE` added to existing table — `Cross-Table Exclusive (X) Lock Escalation & Cascade Deletion`
-- `SMG030` (Warning, PostgreSQL): PostgreSQL `REFRESH MATERIALIZED VIEW` or `REINDEX` without `CONCURRENTLY` — `ACCESS EXCLUSIVE (blocks all SELECT reads + writes)`
+- `SMG001` (Error, All): Destructive `DROP TABLE` / `DropTable`. Impact: `Sch-M / ACCESS EXCLUSIVE (irreversible data loss)`
+- `SMG002` (Error, All): Destructive `DROP COLUMN` / `DropColumn`. Impact: `Sch-M / ACCESS EXCLUSIVE (breaks active app pods)`
+- `SMG003` (Error, All): `TRUNCATE TABLE` in migration. Impact: `Sch-M / ACCESS EXCLUSIVE (blocks all reads + writes)`
+- `SMG004` (Error, All): Non-nullable column added without default on existing table. Impact: `Sch-M / ACCESS EXCLUSIVE (fails on populated tables)`
+- `SMG005` (Warning, SQL Server): `CREATE INDEX` without `WITH (ONLINE = ON)`. Impact: `Shared (S) / Sch-M Lock (blocks concurrent writes)`
+- `SMG006` (Warning, All): `ALTER COLUMN` / `AlterColumn` lock & rebuild hazard. Impact: `Sch-M / ACCESS EXCLUSIVE (blocks reads + writes)`
+- `SMG007` (Warning, All): Foreign key added without matching index. Impact: `Full Table Scan Lock Escalation on Parent Delete/Update`
+- `SMG008` (Warning, All): In-place `RenameTable` / `RenameColumn` / `sp_rename`. Impact: `Sch-M & Rolling-Deploy Runtime Error`
+- `SMG009` (Warning, PostgreSQL): PostgreSQL `CREATE INDEX` without `CONCURRENTLY`. Impact: `SHARE Lock (blocks INSERT / UPDATE / DELETE)`
+- `SMG010` (Error, All): Unbounded `UPDATE` / `DELETE` without `WHERE`. Impact: `Exclusive (X) Table Lock Escalation & Log Exhaustion`
+- `SMG011` (Warning, SQL Server): `ADD CONSTRAINT` without `WITH NOCHECK`. Impact: `Sch-M Lock (blocks reads + writes during validation)`
+- `SMG012` (Warning, SQL Server): Dynamic SQL (`sp_executesql` / `EXEC(...)`). Impact: `Unbounded / Opaque Runtime Lock Surface`
+- `SMG013` (Info, SQL Server): Multi-statement transactional T-SQL missing `SET XACT_ABORT ON`. Impact: `Orphaned Open Transaction Lock Leak`
+- `SMG014` (Info, SQL Server): Transactional DDL missing `SET LOCK_TIMEOUT`. Impact: `Sch-M Wait Queue convoy (blocks all queued SELECTs)`
+- `SMG015` (Warning, All): `DROP INDEX` without `ONLINE = ON` / `CONCURRENTLY`. Impact: `Sch-M / ACCESS EXCLUSIVE (blocks reads + writes)`
+- `SMG016` (Warning, All): Unbatched `UPDATE` / `DELETE` backfill without `TOP` / batch limit. Impact: `Row/Page -> Exclusive (X) Table Lock Escalation`
+- `SMG017` (Info, All): Unbounded `NVARCHAR(MAX)` / `VARCHAR(MAX)` column. Impact: `LOB Off-Row Allocation & Memory Grant Inflation`
+- `SMG018` (Warning, All): `SELECT *` in `CREATE VIEW` or `INSERT ... SELECT`. Impact: `Schema-Drift View Binding & Column-Order Corruption`
+- `SMG019` (Warning, All): Duplicate / redundant index on same table and columns. Impact: `Permanent Write-Amplification & Page-Lock Contention`
+- `SMG020` (Warning, All): `CREATE TABLE` missing `PRIMARY KEY`. Impact: `Heap Forwarded-Record Contention & Replication Block`
+- `SMG021` (Warning, PostgreSQL): PostgreSQL `REFRESH MATERIALIZED VIEW` or `REINDEX` without `CONCURRENTLY`. Impact: `ACCESS EXCLUSIVE (blocks all SELECT reads + writes)`
+- `SMG022` (Warning, SQL Server): Clustered `PRIMARY KEY` or index on a column filled by `DEFAULT NEWID()`. Impact: `B-Tree Page-Split Latch Contention & Write Amplification`
+- `SMG023` (Warning, PostgreSQL): PostgreSQL `SET NOT NULL` without a validated `CHECK (col IS NOT NULL)` on that column. Impact: `ACCESS EXCLUSIVE (blocks reads + writes during full table scan)`
+- `SMG024` (Error, SQL Server): `NOCHECK CONSTRAINT` or `DISABLE TRIGGER` left disabled or re-enabled without `WITH CHECK`. Impact: `Untrusted Constraint (is_not_trusted = 1) / Integrity Bypass`
+- `SMG025` (Warning, SQL Server): `NOT NULL` column added with non-deterministic row-rewriting default (`NEWID()`, `RAND()`). Impact: `Sch-M Lock (physically rewrites every data page)`
+- `SMG026` (Info, All): Destructive `DROP VIEW` / `DROP PROCEDURE` / `DROP FUNCTION` without replacement. Impact: `Sch-M / ACCESS EXCLUSIVE (breaks active callers in rolling deploys)`
+- `SMG027` (Warning, SQL Server): `ALTER INDEX ... REBUILD` without `WITH (ONLINE = ON)`. Impact: `Shared (S) / Sch-M Lock (blocks writes; clustered blocks reads)`
+- `SMG028` (Warning, PostgreSQL): PostgreSQL `VACUUM FULL` or `CLUSTER` inside migration. Impact: `ACCESS EXCLUSIVE (full table rewrite; blocks all reads + writes)`
 
 ## Suppression Comments
 

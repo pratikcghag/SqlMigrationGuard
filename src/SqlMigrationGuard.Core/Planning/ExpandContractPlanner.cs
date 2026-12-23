@@ -61,7 +61,7 @@ public static class ExpandContractPlanner
                     new("1. Online Index Build", "Add WITH (ONLINE = ON) and SET LOCK_TIMEOUT to prevent write blocking.", "SET LOCK_TIMEOUT 5000;\nCREATE NONCLUSTERED INDEX IX_Orders_CustomerId ON dbo.Orders (CustomerId) WITH (ONLINE = ON);")
                 ]),
 
-            "SMG006" or "SMG021" => new(finding.RuleId, finding.Title, finding.FilePath, finding.LineNumber,
+            "SMG006" => new(finding.RuleId, finding.Title, finding.FilePath, finding.LineNumber,
                 "Avoid full-table Sch-M locks and data-truncation failures on column type or length narrowing.",
                 [
                     new("1. Pre-Check & Expand", "Verify max data length/precision in prod and add a nullable shadow column.", "SELECT MAX(LEN(Code)) FROM dbo.Orders;\nALTER TABLE dbo.Orders ADD CodeV2 NVARCHAR(50) NULL;"),
@@ -91,9 +91,9 @@ public static class ExpandContractPlanner
                 ]),
 
             "SMG022" => new(finding.RuleId, finding.Title, finding.FilePath, finding.LineNumber,
-                "Eliminate random GUID B-tree page-split fragmentation on SQL Server clustered keys.",
+                "Stop filling SQL Server clustered keys with random NEWID() values.",
                 [
-                    new("1. Sequential GUID or Nonclustered PK", "Use DEFAULT NEWSEQUENTIALID() (or .NET 9+ Guid.CreateVersion7()), or mark the GUID PK NONCLUSTERED.", "CREATE TABLE dbo.Orders (\n    Id UNIQUEIDENTIFIER NOT NULL DEFAULT NEWSEQUENTIALID(),\n    CONSTRAINT PK_Orders PRIMARY KEY CLUSTERED (Id)\n);")
+                    new("1. Sequential GUID or Nonclustered PK", "Use DEFAULT NEWSEQUENTIALID(), or mark the GUID PK NONCLUSTERED. Guid.CreateVersion7() values are still random in SQL Server's sort order.", "CREATE TABLE dbo.Orders (\n    Id UNIQUEIDENTIFIER NOT NULL DEFAULT NEWSEQUENTIALID(),\n    CONSTRAINT PK_Orders PRIMARY KEY CLUSTERED (Id)\n);")
                 ]),
 
             "SMG023" => new(finding.RuleId, finding.Title, finding.FilePath, finding.LineNumber,
@@ -130,7 +130,7 @@ public static class ExpandContractPlanner
                     new("1. Online Rebuild or Reorganize", "Use WITH (ONLINE = ON) on Azure SQL / Enterprise, or ALTER INDEX ... REORGANIZE on Standard Edition.", "SET LOCK_TIMEOUT 5000;\nALTER INDEX IX_Orders_CustomerId ON dbo.Orders REBUILD WITH (ONLINE = ON);")
                 ]),
 
-            "SMG030" => new(finding.RuleId, finding.Title, finding.FilePath, finding.LineNumber,
+            "SMG021" => new(finding.RuleId, finding.Title, finding.FilePath, finding.LineNumber,
                 "Refresh PostgreSQL materialized views and rebuild indexes without blocking SELECT traffic.",
                 [
                     new("1. Concurrent Refresh / Reindex", "Add CONCURRENTLY (ensure materialized views have a UNIQUE index first).", "REFRESH MATERIALIZED VIEW CONCURRENTLY mv_daily_revenue;\nREINDEX INDEX CONCURRENTLY ix_orders_customer_id;")

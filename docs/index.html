@@ -735,7 +735,7 @@
         <a href="#playground">Live Playground</a>
         <a href="#setup">Quickstart</a>
         <a href="#enterprise">Enterprise &amp; Baseline</a>
-        <a href="#rules">30 Rules &amp; Locks</a>
+        <a href="#rules">28 Rules &amp; Locks</a>
         <a href="llms.txt">llms.txt</a>
       </nav>
       <div class="nav-cta">
@@ -775,7 +775,7 @@
         </div>
 
         <div class="metrics">
-          <span><strong>30</strong> AST Rules + Lock Metadata</span>
+          <span><strong>28</strong> AST Rules + Lock Metadata</span>
           <span>·</span>
           <span><strong>22</strong> Live IDE Rules</span>
           <span>·</span>
@@ -857,16 +857,16 @@
         <div>
           <div class="sec-kicker">30-Second Enterprise Integration</div>
           <h2 class="sec-title">Everywhere Your Team Ships Migrations</h2>
-          <p class="sec-desc">One unified 30-rule catalog (<code>SMG001</code>–<code>SMG030</code>) across the CLI, GitHub Actions, Azure DevOps, Core SDK, and MCP AI agents, with 22 rules live in the Roslyn IDE Analyzer.</p>
+          <p class="sec-desc">One unified 28-rule catalog (<code>SMG001</code>–<code>SMG028</code>) across the CLI, GitHub Actions, Azure DevOps, Core SDK, and MCP AI agents, with 20 rules live in the Roslyn IDE Analyzer.</p>
         </div>
       </div>
 
       <div class="pillars">
         <div class="card">
           <div class="card-top">
-            <span class="card-tag">01 · IDE &amp; DOTNET BUILD (22 RULES)</span>
+            <span class="card-tag">01 · IDE &amp; DOTNET BUILD (20 RULES)</span>
             <h3>Native Roslyn Analyzer &amp; Lightbulb CodeFix</h3>
-            <p>Flags risky <code>MigrationBuilder</code> calls, column narrowing, random GUID clustered PKs, and embedded <code>migrationBuilder.Sql(...)</code> strings in Visual Studio, Rider, and VS Code.</p>
+            <p>Flags risky <code>MigrationBuilder</code> calls, column narrowing, clustered keys filled by <code>NEWID()</code>, and embedded <code>migrationBuilder.Sql(...)</code> strings in Visual Studio, Rider, and VS Code.</p>
           </div>
           <div class="code-wrap">
             <button class="copy-btn" onclick="copyBlock(this)">Copy</button>
@@ -949,7 +949,7 @@ sqlguard plan ./Migrations</code></pre>
           <div class="card-top">
             <span class="card-tag">06 · EMBEDDABLE .NET SDK (CORE LIBRARY)</span>
             <h3><code>SqlMigrationGuard.Core</code> on NuGet</h3>
-            <p>Embed the full Roslyn + ScriptDom AST analyzer, 30-rule catalog, and Expand-Contract planner directly inside IDE extensions or custom platform gates.</p>
+            <p>Embed the full Roslyn + ScriptDom AST analyzer, 28-rule catalog, and Expand-Contract planner directly inside IDE extensions or custom platform gates.</p>
           </div>
           <div class="code-wrap">
             <button class="copy-btn" onclick="copyBlock(this)">Copy</button>
@@ -1010,7 +1010,7 @@ var findings = analyzer.AnalyzeContent(
   ],
   "rules": {
     "SMG005": "error",
-    "SMG021": "error",
+    "SMG006": "error",
     "SMG024": "error",
     "SMG013": "info",
     "SMG014": "warning"
@@ -1020,12 +1020,12 @@ var findings = analyzer.AnalyzeContent(
       </div>
     </section>
 
-    <!-- 30 Rules Catalog -->
+    <!-- 28 Rules Catalog -->
     <section id="rules">
       <div class="sec-head">
         <div>
           <div class="sec-kicker">Complete Rule Reference</div>
-          <h2 class="sec-title">30 Safety Rules &amp; DB Lock Impact</h2>
+          <h2 class="sec-title">28 Safety Rules &amp; DB Lock Impact</h2>
           <p class="sec-desc">Click any rule to inspect its exact database lock mode and compare the unsafe migration against the zero-downtime Expand-Contract pattern.</p>
         </div>
       </div>
@@ -1039,7 +1039,7 @@ var findings = analyzer.AnalyzeContent(
           <button class="filter-pill" onclick="setFilter('SQL Server', this)">SQL Server</button>
           <button class="filter-pill" onclick="setFilter('PostgreSQL', this)">PostgreSQL</button>
         </div>
-        <input id="rule-search" class="search-box" type="search" placeholder="Search rules (e.g. SMG023, Sch-M, ACCESS EXCLUSIVE, NEWID, CASCADE)..." oninput="renderRules()" />
+        <input id="rule-search" class="search-box" type="search" placeholder="Search rules (e.g. SMG023, Sch-M, ACCESS EXCLUSIVE, NEWID)..." oninput="renderRules()" />
       </div>
 
       <div id="rules-list" class="rules-grid"></div>
@@ -1201,11 +1201,13 @@ WITH (ONLINE = ON);`
           fix: isPg ? "CREATE INDEX CONCURRENTLY idx_name ON public.table (col);" : "SET LOCK_TIMEOUT 5000;\nCREATE NONCLUSTERED INDEX ... WITH (ONLINE = ON);"
         });
       }
-      const maxMatch = code.match(/maxLength:\s*(\d+)[\s\S]*?oldMaxLength:\s*(\d+)/i);
-      if (maxMatch && parseInt(maxMatch[1], 10) < parseInt(maxMatch[2], 10)) {
-        findings.push({ id: "SMG021", sev: "Warning", lock: "Sch-M / ACCESS EXCLUSIVE", title: "Column length narrowing detected",
-          msg: `Shrinking maxLength from ${maxMatch[2]} to ${maxMatch[1]} scans the full table and aborts deploy if any row exceeds ${maxMatch[1]} chars.`,
-          fix: "Verify SELECT MAX(LEN(col)) first or expand-and-contract via a new shadow column." });
+      if (/AlterColumn/i.test(code) || /\bALTER\s+COLUMN\s+\S+\s+(?!SET\s+(?:NOT\s+NULL|DEFAULT)|DROP\b)/i.test(code)) {
+        const size = code.match(/\bmaxLength:\s*(\d+)[\s\S]*?oldMaxLength:\s*(\d+)/);
+        const narrows = size && parseInt(size[1], 10) < parseInt(size[2], 10);
+        findings.push({ id: "SMG006", sev: "Warning", lock: "Sch-M / ACCESS EXCLUSIVE", title: "ALTER COLUMN lock / table-rebuild hazard",
+          msg: "Type or nullability changes can scan or rebuild the entire table under an exclusive lock."
+            + (narrows ? ` It also narrows the column from ${size[2]} to ${size[1]}, so check first that every existing value still fits.` : ""),
+          fix: "Expand a shadow column with the target type, dual-write + batch backfill, then switch reads." });
       }
       if (/\bALTER\s+(?:COLUMN\s+)?\w+\s+SET\s+NOT\s+NULL\b/i.test(code) && !/VALIDATE\s+CONSTRAINT/i.test(code)) {
         findings.push({ id: "SMG023", sev: "Warning", lock: "ACCESS EXCLUSIVE Table Scan", title: "PostgreSQL SET NOT NULL without pre-validated CHECK",
@@ -1218,7 +1220,7 @@ WITH (ONLINE = ON);`
           fix: "ALTER TABLE dbo.Orders WITH CHECK CHECK CONSTRAINT FK_Orders_Customers;" });
       }
       if (/\bDROP\s+(?:MATERIALIZED\s+)?(?:VIEW|PROCEDURE|PROC|FUNCTION)\b/i.test(code) && !/\bCREATE\s+(?:OR\s+(?:ALTER|REPLACE)\s+)?(?:VIEW|PROCEDURE|PROC|FUNCTION)\b/i.test(code)) {
-        findings.push({ id: "SMG026", sev: "Warning", lock: "Sch-M & Rolling-Deploy Error", title: "Destructive DROP VIEW / PROCEDURE / FUNCTION",
+        findings.push({ id: "SMG026", sev: "Info", lock: "Sch-M & Rolling-Deploy Error", title: "Destructive DROP VIEW / PROCEDURE / FUNCTION",
           msg: "Dropping a routine or view without recreating it breaks active application pods during rolling deploys.",
           fix: "Use CREATE OR ALTER / CREATE OR REPLACE, or decouple callers one release before dropping." });
       }
@@ -1232,13 +1234,8 @@ WITH (ONLINE = ON);`
           msg: "Rewrites the entire table under ACCESS EXCLUSIVE lock, blocking all reads and writes.",
           fix: "Run VACUUM (ANALYZE) or use pg_repack out-of-band." });
       }
-      if ((/AddForeignKey[\s\S]*?ReferentialAction\.Cascade/i.test(code) || /\bFOREIGN\s+KEY\b[\s\S]*?\bON\s+DELETE\s+CASCADE\b/i.test(code)) && !/CreateTable|\bCREATE\s+TABLE\b/i.test(code)) {
-        findings.push({ id: "SMG029", sev: "Warning", lock: "Cross-Table (X) Lock Escalation", title: "ON DELETE CASCADE added to existing table",
-          msg: "Retroactive cascade deletes on populated tables risk mass child-row deletion and lock escalation.",
-          fix: "Prefer ReferentialAction.Restrict / NoAction and batch-delete child records explicitly." });
-      }
       if (/\b(?:REFRESH\s+MATERIALIZED\s+VIEW|REINDEX\s+(?:INDEX|TABLE|SCHEMA|DATABASE))\b(?!\s+CONCURRENTLY)/i.test(code)) {
-        findings.push({ id: "SMG030", sev: "Warning", lock: "ACCESS EXCLUSIVE (blocks SELECTs)", title: "REFRESH MATERIALIZED VIEW / REINDEX without CONCURRENTLY",
+        findings.push({ id: "SMG021", sev: "Warning", lock: "ACCESS EXCLUSIVE (blocks SELECTs)", title: "REFRESH MATERIALIZED VIEW / REINDEX without CONCURRENTLY",
           msg: "Blocks all concurrent SELECT queries on the view or table until rebuild completes.",
           fix: "REFRESH MATERIALIZED VIEW CONCURRENTLY ...; / REINDEX INDEX CONCURRENTLY ...;" });
       }
@@ -1374,13 +1371,13 @@ WITH (ONLINE = ON);`
        "Tables without a PRIMARY KEY become fragmented SQL Server heaps and break Azure SQL / PostgreSQL logical replication & CDC.",
        "CREATE TABLE dbo.WebhookLogs (\n  Payload NVARCHAR(1000) NOT NULL\n);",
        "CREATE TABLE dbo.WebhookLogs (\n  Id BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_WebhookLogs PRIMARY KEY,\n  Payload NVARCHAR(1000) NOT NULL\n);"],
-      ["SMG021","Warning","All","Sch-M Scan + Truncation Failure","Column length narrowing or precision reduction",
-       "Shrinking maxLength, decimal precision/scale, or integer width forces a full-table validation scan under an exclusive lock and fails deployment if any row exceeds the smaller bound.",
-       "migrationBuilder.AlterColumn<string>(\n  name: \"Code\", table: \"Orders\",\n  type: \"nvarchar(50)\", maxLength: 50,\n  oldType: \"nvarchar(200)\", oldMaxLength: 200);",
-       "-- 1. Check SELECT MAX(LEN(Code)) FROM dbo.Orders;\n-- 2. Add CodeV2 NVARCHAR(50) NULL, dual-write & backfill\n-- 3. Switch reads, then drop old column in release vN+2"],
-      ["SMG022","Warning","SQL Server","B-Tree Page-Split Contention","Clustered index or PRIMARY KEY on random UNIQUEIDENTIFIER",
-       "A clustered PRIMARY KEY on a non-sequential Guid inserts rows into random B-tree pages, causing severe page-split latch contention and 40%+ page fragmentation.",
-       "CREATE TABLE dbo.Events (\n  Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY,\n  Payload NVARCHAR(500) NOT NULL\n);",
+      ["SMG021","Warning","PostgreSQL","ACCESS EXCLUSIVE (blocks SELECTs)","PostgreSQL REFRESH MATERIALIZED VIEW or REINDEX without CONCURRENTLY",
+       "Running REFRESH MATERIALIZED VIEW or REINDEX without CONCURRENTLY holds an ACCESS EXCLUSIVE lock that blocks all production SELECT queries until completion.",
+       "REFRESH MATERIALIZED VIEW public.mv_daily_revenue;",
+       "REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_daily_revenue;\nREINDEX INDEX CONCURRENTLY public.ix_orders_customer_id;"],
+      ["SMG022","Warning","SQL Server","B-Tree Page Splits","Clustered index or PRIMARY KEY on random UNIQUEIDENTIFIER",
+       "A clustered key filled by DEFAULT NEWID() inserts rows at random B-tree pages, causing page splits and fragmentation as the table grows. Quiet on plain EF Core keys, which are sequential. Guid.CreateVersion7() does not help on SQL Server, because it sorts by the last six bytes and those are random in version 7.",
+       "CREATE TABLE dbo.Events (\n  Id UNIQUEIDENTIFIER NOT NULL DEFAULT NEWID() PRIMARY KEY,\n  Payload NVARCHAR(500) NOT NULL\n);",
        "CREATE TABLE dbo.Events (\n  Id UNIQUEIDENTIFIER NOT NULL DEFAULT NEWSEQUENTIALID(),\n  Payload NVARCHAR(500) NOT NULL,\n  CONSTRAINT PK_Events PRIMARY KEY CLUSTERED (Id)\n);"],
       ["SMG023","Warning","PostgreSQL","ACCESS EXCLUSIVE Table Scan","PostgreSQL SET NOT NULL without pre-validated CHECK",
        "Running ALTER COLUMN ... SET NOT NULL on a populated PostgreSQL table scans every row under ACCESS EXCLUSIVE lock unless a validated CHECK (col IS NOT NULL) constraint exists.",
@@ -1394,7 +1391,7 @@ WITH (ONLINE = ON);`
        "While constant NOT NULL defaults are metadata-only in SQL Server, runtime per-row functions like NEWID() or RAND() physically rewrite every data page under a Sch-M lock.",
        "ALTER TABLE dbo.Orders\nADD PublicId UNIQUEIDENTIFIER NOT NULL DEFAULT NEWID();",
        "ALTER TABLE dbo.Orders ADD PublicId UNIQUEIDENTIFIER NULL DEFAULT NEWID();\n-- Backfill NULL rows in TOP (5000) batches\nALTER TABLE dbo.Orders ALTER COLUMN PublicId UNIQUEIDENTIFIER NOT NULL;"],
-      ["SMG026","Warning","All","Sch-M & Rolling-Deploy Error","Destructive DROP VIEW / PROCEDURE / FUNCTION without replacement",
+      ["SMG026","Info","All","Sch-M & Rolling-Deploy Error","Destructive DROP VIEW / PROCEDURE / FUNCTION without replacement",
        "Dropping a view, stored procedure, or function without recreating it breaks active application instances calling it during rolling deployments (skips temporary helper procs created in the same script).",
        "DROP VIEW dbo.v_ActiveOrders;",
        "CREATE OR ALTER VIEW dbo.v_ActiveOrders AS\nSELECT Id, CustomerId, Status FROM dbo.Orders WHERE IsActive = 1;"],
@@ -1406,14 +1403,6 @@ WITH (ONLINE = ON);`
        "VACUUM FULL and CLUSTER rewrite the entire table onto new disk files under an ACCESS EXCLUSIVE lock, blocking all SELECTs and writes while consuming 2x disk space.",
        "VACUUM FULL public.orders;",
        "-- Use non-blocking VACUUM (ANALYZE) or run pg_repack out-of-band:\nVACUUM (ANALYZE) public.orders;"],
-      ["SMG029","Warning","All","Cross-Table (X) Lock Escalation","Foreign key with ON DELETE CASCADE added to existing table",
-       "Retroactively adding ON DELETE CASCADE (ReferentialAction.Cascade) to an existing populated table risks accidental multi-table data wipes and lock escalation (skips newly created tables).",
-       "migrationBuilder.AddForeignKey(\n  name: \"FK_Lines_Orders\", table: \"OrderLines\", column: \"OrderId\",\n  principalTable: \"Orders\", onDelete: ReferentialAction.Cascade);",
-       "migrationBuilder.CreateIndex(\"IX_OrderLines_OrderId\", \"OrderLines\", \"OrderId\");\nmigrationBuilder.AddForeignKey(\n  name: \"FK_Lines_Orders\", table: \"OrderLines\", column: \"OrderId\",\n  principalTable: \"Orders\", onDelete: ReferentialAction.Restrict);"],
-      ["SMG030","Warning","PostgreSQL","ACCESS EXCLUSIVE (blocks SELECTs)","PostgreSQL REFRESH MATERIALIZED VIEW or REINDEX without CONCURRENTLY",
-       "Running REFRESH MATERIALIZED VIEW or REINDEX without CONCURRENTLY holds an ACCESS EXCLUSIVE lock that blocks all production SELECT queries until completion.",
-       "REFRESH MATERIALIZED VIEW public.mv_daily_revenue;",
-       "REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_daily_revenue;\nREINDEX INDEX CONCURRENTLY public.ix_orders_customer_id;"]
     ];
 
     let activeFilter = "all";

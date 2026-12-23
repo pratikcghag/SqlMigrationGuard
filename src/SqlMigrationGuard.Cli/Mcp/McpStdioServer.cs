@@ -369,7 +369,7 @@ public sealed class McpStdioServer(MigrationAnalyzer analyzer)
                 type = "object",
                 properties = new
                 {
-                    ruleId = new { type = "string", description = "Rule ID from SMG001 through SMG030." }
+                    ruleId = new { type = "string", description = "Rule ID from SMG001 through SMG028." }
                 },
                 required = new[] { "ruleId" }
             }
@@ -377,7 +377,7 @@ public sealed class McpStdioServer(MigrationAnalyzer analyzer)
         new
         {
             name = "list_safety_rules",
-            description = "Lists all 30 built-in SqlMigrationGuard safety rules (SMG001-SMG030) with severities, dialects, DB lock impact, and remediation guidance.",
+            description = "Lists all 28 built-in SqlMigrationGuard safety rules (SMG001-SMG028) with severities, dialects, DB lock impact, and remediation guidance.",
             inputSchema = new { type = "object", properties = new { } }
         }
     ];
