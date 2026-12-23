@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content="Static Roslyn + Microsoft ScriptDom AST migration safety analyzer, IDE Analyzer, Brownfield Baseline, GitHub Action & MCP Server for EF Core, SQL Server, and PostgreSQL." />
-  <title>SqlMigrationGuard: Zero-Downtime EF Core & SQL Migration Safety</title>
+  <meta name="description" content="Enterprise static Roslyn + Microsoft ScriptDom AST migration safety analyzer, IDE Analyzer, Core SDK, Brownfield Baseline, GitHub Action, Azure DevOps Gate & MCP Server for EF Core, SQL Server, and PostgreSQL." />
+  <title>SqlMigrationGuard v4.2.0: Enterprise EF Core & SQL Migration Safety</title>
   <link rel="alternate" type="text/plain" href="llms.txt" title="LLM Specification" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -211,9 +211,9 @@
       border: none;
       color: var(--text-muted);
       font-family: var(--sans);
-      font-size: 12.5px;
+      font-size: 12.2px;
       font-weight: 600;
-      padding: 10px 12px;
+      padding: 10px 11px;
       cursor: pointer;
       border-bottom: 2px solid transparent;
       white-space: nowrap;
@@ -326,6 +326,7 @@
       margin-bottom: 3px;
       display: flex;
       justify-content: space-between;
+      gap: 8px;
     }
     .ide-fix {
       margin-top: 7px;
@@ -364,7 +365,7 @@
     .sec-desc {
       color: var(--text-dim);
       margin: 6px 0 0;
-      max-width: 660px;
+      max-width: 680px;
       font-size: 0.98rem;
     }
 
@@ -416,7 +417,7 @@
     }
     .pg-editor {
       width: 100%;
-      min-height: 270px;
+      min-height: 280px;
       flex: 1;
       background: var(--bg-code);
       color: #e2e8f0;
@@ -424,7 +425,7 @@
       border-radius: 10px;
       padding: 14px;
       font-family: var(--mono);
-      font-size: 12.6px;
+      font-size: 12.5px;
       line-height: 1.6;
       resize: vertical;
       outline: none;
@@ -435,19 +436,9 @@
       border: 1px solid var(--border);
       border-radius: 10px;
       padding: 14px;
-      min-height: 270px;
-      max-height: 360px;
+      min-height: 280px;
+      max-height: 375px;
       overflow-y: auto;
-    }
-    .pg-summary {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      font-size: 12.5px;
-      font-weight: 600;
-      margin-bottom: 10px;
-      padding-bottom: 8px;
-      border-bottom: 1px solid var(--border);
     }
     .pg-item {
       background: var(--bg-card);
@@ -470,7 +461,7 @@
       white-space: pre-wrap;
     }
 
-    /* 4 Pillars Grid */
+    /* 6 Pillars Grid */
     .pillars {
       display: grid;
       grid-template-columns: repeat(2, 1fr);
@@ -515,7 +506,7 @@
     .code-wrap pre {
       margin: 0;
       font-family: var(--mono);
-      font-size: 12.4px;
+      font-size: 12.2px;
       line-height: 1.6;
       color: #e2e8f0;
     }
@@ -653,6 +644,7 @@
     .b-warn { background: rgba(245, 158, 11, 0.15); color: #fde68a; border: 1px solid rgba(245, 158, 11, 0.35); }
     .b-info { background: rgba(59, 130, 246, 0.16); color: #bfdbfe; border: 1px solid rgba(59, 130, 246, 0.35); }
     .b-dial { background: #1e293b; color: #cbd5e1; }
+    .b-lock { background: rgba(129, 140, 248, 0.13); color: #c7d2fe; border: 1px solid rgba(129, 140, 248, 0.32); font-family: var(--mono); font-size: 11px; font-weight: 600; }
 
     .rule-desc {
       margin: 8px 0 0;
@@ -737,13 +729,13 @@
       <a href="#" class="brand">
         <span class="brand-icon">SG</span>
         <span>SqlMigrationGuard</span>
-        <span class="ver-pill">v4.1.0</span>
+        <span class="ver-pill">v4.2.0</span>
       </a>
       <nav class="nav-links">
         <a href="#playground">Live Playground</a>
         <a href="#setup">Quickstart</a>
         <a href="#enterprise">Enterprise &amp; Baseline</a>
-        <a href="#rules">20 Rules</a>
+        <a href="#rules">30 Rules &amp; Locks</a>
         <a href="llms.txt">llms.txt</a>
       </nav>
       <div class="nav-cta">
@@ -760,19 +752,21 @@
       <div>
         <div class="eyebrow">
           <span class="dot"></span>
-          <span>Roslyn C# AST + Microsoft ScriptDom T-SQL AST · Zero DB Connection</span>
+          <span>Roslyn C# AST + Microsoft ScriptDom T-SQL AST · DB Lock-Impact Engine</span>
         </div>
         <h1>Stop risky migrations <span class="grad">before they lock production.</span></h1>
         <p class="hero-sub">
-          Static migration safety gate for <strong>EF Core, SQL Server, and PostgreSQL</strong>. Catch table-rebuilding <code>ALTER COLUMN</code>s, offline index builds, and rolling-deploy breakers in your IDE, GitHub Actions, and AI coding agents.
+          Enterprise migration safety gate for <strong>EF Core, SQL Server, and PostgreSQL</strong>. Catch <code>Sch-M</code> / <code>ACCESS EXCLUSIVE</code> locks, column narrowing, offline index builds, and rolling-deploy breakers across your IDE, GitHub Actions, Azure DevOps, and AI coding agents.
         </p>
 
         <div class="install-card">
           <div class="install-tabs" role="tablist">
             <button class="install-tab active" onclick="setInstallTab(0, this)">.NET CLI</button>
-            <button class="install-tab" onclick="setInstallTab(1, this)">Roslyn IDE Analyzer</button>
-            <button class="install-tab" onclick="setInstallTab(2, this)">GitHub Action</button>
-            <button class="install-tab" onclick="setInstallTab(3, this)">MCP (Claude / Cursor)</button>
+            <button class="install-tab" onclick="setInstallTab(1, this)">IDE Analyzer</button>
+            <button class="install-tab" onclick="setInstallTab(2, this)">Core SDK</button>
+            <button class="install-tab" onclick="setInstallTab(3, this)">GitHub Action</button>
+            <button class="install-tab" onclick="setInstallTab(4, this)">Azure DevOps</button>
+            <button class="install-tab" onclick="setInstallTab(5, this)">MCP Server</button>
           </div>
           <div class="install-cmd-row">
             <code><span class="prompt">$</span><span id="hero-cmd">dotnet tool install -g SqlMigrationGuard</span></code>
@@ -781,9 +775,9 @@
         </div>
 
         <div class="metrics">
-          <span><strong>20</strong> Safety Rules</span>
+          <span><strong>30</strong> AST Rules + Lock Metadata</span>
           <span>·</span>
-          <span><strong>.NET 8, 9 &amp; 10+</strong></span>
+          <span><strong>22</strong> Live IDE Rules</span>
           <span>·</span>
           <span><strong>0</strong> DB Credentials Needed</span>
           <span>·</span>
@@ -795,7 +789,7 @@
       <div class="ide-window" aria-label="Visual Studio Roslyn Analyzer preview">
         <div class="ide-bar">
           <div class="dots"><span class="d-r"></span><span class="d-y"></span><span class="d-g"></span></div>
-          <span>20261221_UpdateOrdersSchema.cs · SqlMigrationGuard.Analyzers</span>
+          <span>20261222_UpdateOrdersSchema.cs · SqlMigrationGuard.Analyzers</span>
           <span style="color:#f87171;white-space:nowrap;flex-shrink:0">2 Errors · 1 Warning</span>
         </div>
         <div class="ide-body">
@@ -807,14 +801,14 @@
           <div>&nbsp;&nbsp;<span class="cm">// Fails on populated tables without default + batched backfill</span></div>
           <div>&nbsp;&nbsp;<span class="squiggle-err">migrationBuilder.<span class="fn">AddColumn</span>&lt;<span class="kw">string</span>&gt;(<span class="st">"TenantId"</span>, <span class="st">"Orders"</span>, nullable: <span class="kw">false</span>)</span>;</div>
           <div style="height:6px"></div>
-          <div>&nbsp;&nbsp;<span class="cm">// Embedded SQL parsed via Microsoft ScriptDom AST:</span></div>
-          <div>&nbsp;&nbsp;<span class="squiggle-warn">migrationBuilder.<span class="fn">Sql</span>(<span class="st">"CREATE INDEX IX_Orders_Date ON dbo.Orders(CreatedAt);"</span>)</span>;</div>
+          <div>&nbsp;&nbsp;<span class="cm">// Column narrowing from 200 -> 50 risks truncation + Sch-M scan:</span></div>
+          <div>&nbsp;&nbsp;<span class="squiggle-warn">migrationBuilder.<span class="fn">AlterColumn</span>&lt;<span class="kw">string</span>&gt;(<span class="st">"Code"</span>, <span class="st">"Orders"</span>, maxLength: 50, oldMaxLength: 200)</span>;</div>
           <div>}</div>
 
           <div class="ide-diag">
             <div class="ide-diag-title">
-              <span>SMG004 · Non-nullable column added without default value</span>
-              <span style="color:#94a3b8;font-weight:500">EF Core AST</span>
+              <span>SMG004 · Non-nullable column added without default</span>
+              <span style="color:#c7d2fe;font-weight:600">Lock: Sch-M</span>
             </div>
             <div style="color:#cbd5e1">EF Core AddColumn 'TenantId' on 'Orders' specifies nullable: false without defaultValue. Add nullable first, backfill in batches, then alter to NOT NULL.</div>
             <div class="ide-fix">💡 Quick Fix (Ctrl+.): Suppress SMG004 with // sqlguard-ignore (reviewed zero-downtime exception)</div>
@@ -829,7 +823,7 @@
         <div>
           <div class="sec-kicker">Interactive Demo</div>
           <h2 class="sec-title">Try the Migration Analyzer in Your Browser</h2>
-          <p class="sec-desc">Pick a real-world migration hazard or edit the C# / SQL snippet below to preview findings and Expand-Contract plans. This preview uses simplified pattern checks in your browser. The installed tool uses the real C# and T-SQL parsers.</p>
+          <p class="sec-desc">Pick a real-world migration hazard (including bundled EF Core <code>--idempotent</code> deploy scripts) or edit the C# / SQL below to preview findings, DB lock impact, and Expand-Contract plans. The installed CLI/SDK uses full Roslyn C# and Microsoft ScriptDom AST parsers.</p>
         </div>
       </div>
 
@@ -837,8 +831,9 @@
         <div class="pg-col">
           <div class="pg-toolbar">
             <div class="preset-group">
-              <button class="preset-btn active" onclick="loadPreset('efcore', this)">EF Core Migration (.cs)</button>
-              <button class="preset-btn" onclick="loadPreset('tsql', this)">SQL Server DDL (.sql)</button>
+              <button class="preset-btn active" onclick="loadPreset('efcore', this)">EF Core (.cs)</button>
+              <button class="preset-btn" onclick="loadPreset('idempotent', this)">--idempotent deploy.sql</button>
+              <button class="preset-btn" onclick="loadPreset('tsql', this)">SQL Server (.sql)</button>
               <button class="preset-btn" onclick="loadPreset('postgres', this)">PostgreSQL (.sql)</button>
               <button class="preset-btn" onclick="loadPreset('safe', this)">Safe Expand-Contract ✓</button>
             </div>
@@ -848,7 +843,7 @@
 
         <div class="pg-col">
           <div class="pg-toolbar">
-            <span style="font-size:12.5px;font-weight:600;color:var(--text-dim)">Live Analysis &amp; Expand-Contract Remediation</span>
+            <span style="font-size:12.5px;font-weight:600;color:var(--text-dim)">Live Findings, Lock Impact &amp; Expand-Contract Plan</span>
             <span id="pg-badge" class="badge b-err">2 Errors · 1 Warning</span>
           </div>
           <div id="pg-output" class="pg-results"></div>
@@ -856,28 +851,28 @@
       </div>
     </section>
 
-    <!-- 4 Ways to Use -->
+    <!-- 6 Ways to Use -->
     <section id="setup">
       <div class="sec-head">
         <div>
-          <div class="sec-kicker">30-Second Integration</div>
-          <h2 class="sec-title">Everywhere Your Team Writes Migrations</h2>
-          <p class="sec-desc">One shared rule catalog (<code>SMG001</code>–<code>SMG020</code>) across the CLI, GitHub Actions and MCP-enabled AI agents. The IDE analyzer covers 15 of them.</p>
+          <div class="sec-kicker">30-Second Enterprise Integration</div>
+          <h2 class="sec-title">Everywhere Your Team Ships Migrations</h2>
+          <p class="sec-desc">One unified 30-rule catalog (<code>SMG001</code>–<code>SMG030</code>) across the CLI, GitHub Actions, Azure DevOps, Core SDK, and MCP AI agents, with 22 rules live in the Roslyn IDE Analyzer.</p>
         </div>
       </div>
 
       <div class="pillars">
         <div class="card">
           <div class="card-top">
-            <span class="card-tag">01 · IDE &amp; DOTNET BUILD</span>
+            <span class="card-tag">01 · IDE &amp; DOTNET BUILD (22 RULES)</span>
             <h3>Native Roslyn Analyzer &amp; Lightbulb CodeFix</h3>
-            <p>Flags dangerous <code>MigrationBuilder</code> calls and embedded <code>migrationBuilder.Sql(...)</code> strings as soon as <code>dotnet ef migrations add</code> scaffolds a file.</p>
+            <p>Flags risky <code>MigrationBuilder</code> calls, column narrowing, random GUID clustered PKs, and embedded <code>migrationBuilder.Sql(...)</code> strings in Visual Studio, Rider, and VS Code.</p>
           </div>
           <div class="code-wrap">
             <button class="copy-btn" onclick="copyBlock(this)">Copy</button>
             <pre><code>&lt;!-- Add to your Migrations .csproj or Directory.Build.props --&gt;
 &lt;PackageReference Include="SqlMigrationGuard.Analyzers"
-                  Version="4.1.0"
+                  Version="4.2.0"
                   PrivateAssets="all" /&gt;</code></pre>
           </div>
         </div>
@@ -886,7 +881,7 @@
           <div class="card-top">
             <span class="card-tag">02 · GITHUB ACTIONS CI GATE</span>
             <h3>Sticky PR Comment + GitHub Code Scanning SARIF</h3>
-            <p>Updates a single sticky PR comment in-place across pushes (zero comment spam) with a collapsible Expand-Contract SQL remediation plan.</p>
+            <p>Updates a single sticky PR comment in-place across pushes with DB Lock-Impact badges and a collapsible Expand-Contract SQL remediation plan.</p>
           </div>
           <div class="code-wrap">
             <button class="copy-btn" onclick="copyBlock(this)">Copy</button>
@@ -902,24 +897,40 @@
 
         <div class="card">
           <div class="card-top">
-            <span class="card-tag">03 · .NET GLOBAL CLI</span>
-            <h3>Local Scanning, Git-Diff Gate &amp; HTML Reports</h3>
-            <p>Multi-targeted for .NET 8, 9, and 10+. Outputs terminal text, Markdown, JSON, SARIF 2.1.0, or a self-contained dark-mode HTML risk dashboard.</p>
+            <span class="card-tag">03 · AZURE DEVOPS PIPELINES</span>
+            <h3>Native <code>##vso[task.logissue]</code> PR Annotations</h3>
+            <p>First-class <code>--format azdo</code> support surfaces inline Errors, Warnings, DB lock impact, and <code>MigrationId</code> attribution directly inside Azure Repos PR checks.</p>
+          </div>
+          <div class="code-wrap">
+            <button class="copy-btn" onclick="copyBlock(this)">Copy</button>
+            <pre><code>- script: |
+    dotnet tool update -g SqlMigrationGuard
+    export PATH="$PATH:$HOME/.dotnet/tools"
+    sqlguard scan . --diff-base origin/$(System.PullRequest.TargetBranchName) --format azdo
+  displayName: 'SqlMigrationGuard Safety Gate'</code></pre>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-top">
+            <span class="card-tag">04 · .NET GLOBAL CLI &amp; --IDEMPOTENT BUNDLES</span>
+            <h3>Git-Diff Scanning, Idempotent Attribution &amp; HTML</h3>
+            <p>Scans raw C#, <code>.sql</code>, and bundled <code>dotnet ef migrations script --idempotent</code> files (SQL Server &amp; PostgreSQL <code>DO $EF$</code>), pinpointing exact <code>MigrationId</code>s.</p>
           </div>
           <div class="code-wrap">
             <button class="copy-btn" onclick="copyBlock(this)">Copy</button>
             <pre><code>dotnet tool install -g SqlMigrationGuard
-sqlguard init --dialect sqlserver --github-action
-sqlguard scan . --diff-base origin/main
+sqlguard init --dialect sqlserver --azure-pipelines
+sqlguard scan ./deploy.sql --format html -o report.html
 sqlguard plan ./Migrations</code></pre>
           </div>
         </div>
 
         <div class="card">
           <div class="card-top">
-            <span class="card-tag">04 · AI AGENTS (OFFICIAL MCP REGISTRY)</span>
+            <span class="card-tag">05 · AI AGENTS (OFFICIAL MCP REGISTRY)</span>
             <h3>7 Local MCP Tools for Claude, Cursor &amp; Copilot</h3>
-            <p>Published as <code>io.github.pratikcghag/sqlmigrationguard</code>. Lets AI coding assistants verify and rewrite migrations before committing.</p>
+            <p>Published as <code>io.github.pratikcghag/sqlmigrationguard</code>. Lets AI coding assistants verify lock impact and rewrite migrations before committing.</p>
           </div>
           <div class="code-wrap">
             <button class="copy-btn" onclick="copyBlock(this)">Copy</button>
@@ -933,6 +944,22 @@ sqlguard plan ./Migrations</code></pre>
 }</code></pre>
           </div>
         </div>
+
+        <div class="card">
+          <div class="card-top">
+            <span class="card-tag">06 · EMBEDDABLE .NET SDK (CORE LIBRARY)</span>
+            <h3><code>SqlMigrationGuard.Core</code> on NuGet</h3>
+            <p>Embed the full Roslyn + ScriptDom AST analyzer, 30-rule catalog, and Expand-Contract planner directly inside IDE extensions or custom platform gates.</p>
+          </div>
+          <div class="code-wrap">
+            <button class="copy-btn" onclick="copyBlock(this)">Copy</button>
+            <pre><code>dotnet add package SqlMigrationGuard.Core
+
+var analyzer = new MigrationAnalyzer();
+var findings = analyzer.AnalyzeContent(
+    "001.sql", sqlText, MigrationFileKind.TSqlScript);</code></pre>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -942,7 +969,7 @@ sqlguard plan ./Migrations</code></pre>
         <div>
           <div class="sec-kicker">Built for Real Production Repos</div>
           <h2 class="sec-title">Brownfield Baselining &amp; Engine Governance</h2>
-          <p class="sec-desc">Adopt on a 5-year-old ERP with 300+ historical migrations in 10 seconds without rewriting history or dealing with edition mismatches.</p>
+          <p class="sec-desc">Adopt on a 5-year-old enterprise repository with 300+ historical migrations in 10 seconds without rewriting history or dealing with edition mismatches.</p>
         </div>
       </div>
 
@@ -954,11 +981,15 @@ sqlguard plan ./Migrations</code></pre>
           </div>
           <div class="feat">
             <h4>⚙️ Engine-Edition Smarts (<code>engineEdition</code>)</h4>
-            <p>SQL Server Standard Edition rejects <code>WITH (ONLINE = ON)</code> with a syntax/edition error. Setting <code>"engineEdition": "sqlserver-standard"</code> automatically switches <code>SMG005</code> to maintenance-window + <code>SET LOCK_TIMEOUT</code> guidance.</p>
+            <p>SQL Server Standard Edition rejects <code>WITH (ONLINE = ON)</code>. Setting <code>"engineEdition": "sqlserver-standard"</code> automatically adapts <code>SMG005</code> and <code>SMG027</code> to <code>REORGANIZE</code> or maintenance-window + <code>SET LOCK_TIMEOUT</code> guidance.</p>
           </div>
           <div class="feat">
             <h4>🔒 Protected High-Traffic Tables (<code>protectedTables</code>)</h4>
-            <p>Declare mission-critical tables like <code>["Orders", "LedgerEntries", "Users"]</code> to automatically escalate <code>Warning</code>s (like <code>ALTER COLUMN</code> or missing FK indexes) into blocking CI <code>Error</code>s.</p>
+            <p>Declare mission-critical tables like <code>["Orders", "LedgerEntries", "Users"]</code> to automatically escalate <code>Warning</code>s (like <code>ALTER COLUMN</code>, column narrowing, or missing FK indexes) into blocking CI <code>Error</code>s.</p>
+          </div>
+          <div class="feat">
+            <h4>📦 EF Core <code>--idempotent</code> Deployment Script Tracking</h4>
+            <p>Point <code>sqlguard scan</code> at a 10,000-line <code>deploy.sql</code> generated by <code>dotnet ef migrations script --idempotent</code>. Every finding is attributed to its exact <code>MigrationId</code> across both SQL Server and PostgreSQL <code>DO $EF$</code> blocks.</p>
           </div>
         </div>
 
@@ -979,6 +1010,8 @@ sqlguard plan ./Migrations</code></pre>
   ],
   "rules": {
     "SMG005": "error",
+    "SMG021": "error",
+    "SMG024": "error",
     "SMG013": "info",
     "SMG014": "warning"
   }
@@ -987,26 +1020,26 @@ sqlguard plan ./Migrations</code></pre>
       </div>
     </section>
 
-    <!-- 20 Rules Catalog -->
+    <!-- 30 Rules Catalog -->
     <section id="rules">
       <div class="sec-head">
         <div>
           <div class="sec-kicker">Complete Rule Reference</div>
-          <h2 class="sec-title">20 Safety Rules</h2>
-          <p class="sec-desc">Click any rule to view why it causes production incidents and compare the unsafe migration against the zero-downtime Expand-Contract pattern.</p>
+          <h2 class="sec-title">30 Safety Rules &amp; DB Lock Impact</h2>
+          <p class="sec-desc">Click any rule to inspect its exact database lock mode and compare the unsafe migration against the zero-downtime Expand-Contract pattern.</p>
         </div>
       </div>
 
       <div class="filters-bar">
         <div class="pill-filters" id="sev-filters">
-          <button class="filter-pill active" onclick="setFilter('all', this)">All Rules (20)</button>
-          <button class="filter-pill" onclick="setFilter('Error', this)">Errors (5)</button>
-          <button class="filter-pill" onclick="setFilter('Warning', this)">Warnings (12)</button>
+          <button class="filter-pill active" onclick="setFilter('all', this)">All Rules (30)</button>
+          <button class="filter-pill" onclick="setFilter('Error', this)">Errors (6)</button>
+          <button class="filter-pill" onclick="setFilter('Warning', this)">Warnings (21)</button>
           <button class="filter-pill" onclick="setFilter('Info', this)">Info (3)</button>
           <button class="filter-pill" onclick="setFilter('SQL Server', this)">SQL Server</button>
           <button class="filter-pill" onclick="setFilter('PostgreSQL', this)">PostgreSQL</button>
         </div>
-        <input id="rule-search" class="search-box" type="search" placeholder="Search rules (e.g. SMG004, DROP COLUMN, CONCURRENTLY, FK)..." oninput="renderRules()" />
+        <input id="rule-search" class="search-box" type="search" placeholder="Search rules (e.g. SMG023, Sch-M, ACCESS EXCLUSIVE, NEWID, CASCADE)..." oninput="renderRules()" />
       </div>
 
       <div id="rules-list" class="rules-grid"></div>
@@ -1017,12 +1050,13 @@ sqlguard plan ./Migrations</code></pre>
   <footer>
     <div class="container foot-inner">
       <div>
-        <strong>SqlMigrationGuard v4.1.0</strong> · Built by <a href="https://github.com/pratikcghag" style="color:var(--text)">Pratik C. Ghag</a> · MIT License
+        <strong>SqlMigrationGuard v4.2.0</strong> · Built by <a href="https://github.com/pratikcghag" style="color:var(--text)">Pratik C. Ghag</a> · MIT License
       </div>
       <div class="foot-links">
         <a href="https://github.com/pratikcghag/SqlMigrationGuard">GitHub</a>
         <a href="https://www.nuget.org/packages/SqlMigrationGuard">NuGet CLI</a>
         <a href="https://www.nuget.org/packages/SqlMigrationGuard.Analyzers">NuGet Analyzer</a>
+        <a href="https://www.nuget.org/packages/SqlMigrationGuard.Core">NuGet Core SDK</a>
         <a href="https://github.com/marketplace/actions/sqlmigrationguard">GitHub Marketplace</a>
         <a href="llms.txt">llms.txt</a>
         <a href="schema.json">schema.json</a>
@@ -1034,7 +1068,9 @@ sqlguard plan ./Migrations</code></pre>
     const HERO_CMDS = [
       "dotnet tool install -g SqlMigrationGuard",
       "dotnet add package SqlMigrationGuard.Analyzers",
+      "dotnet add package SqlMigrationGuard.Core",
       "uses: pratikcghag/SqlMigrationGuard@v4",
+      "sqlguard scan . --diff-base origin/main --format azdo",
       "sqlguard mcp"
     ];
 
@@ -1062,34 +1098,48 @@ sqlguard plan ./Migrations</code></pre>
 {
     migrationBuilder.DropColumn(name: "LegacyStatus", table: "Orders");
 
-    migrationBuilder.AddColumn<string>(
-        name: "CostCenter",
+    migrationBuilder.AlterColumn<string>(
+        name: "OrderCode",
         table: "Orders",
-        nullable: false);
+        type: "nvarchar(50)",
+        maxLength: 50,
+        oldClrType: typeof(string),
+        oldType: "nvarchar(200)",
+        oldMaxLength: 200);
 
     migrationBuilder.AddForeignKey(
-        name: "FK_Orders_Customers",
-        table: "Orders",
-        column: "CustomerId",
-        principalTable: "Customers",
-        principalColumn: "Id");
+        name: "FK_OrderLines_Orders",
+        table: "OrderLines",
+        column: "OrderId",
+        principalTable: "Orders",
+        principalColumn: "Id",
+        onDelete: ReferentialAction.Cascade);
 }`,
+      idempotent: `IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261222143000_AddOrdersPublicId'
+)
+BEGIN
+    ALTER TABLE [dbo].[Orders] ADD [PublicId] uniqueidentifier NOT NULL DEFAULT NEWID();
+    ALTER INDEX [IX_Orders_CustomerId] ON [dbo].[Orders] REBUILD;
+    INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+    VALUES (N'20261222143000_AddOrdersPublicId', N'10.0.0');
+END;`,
       tsql: `BEGIN TRANSACTION;
+
+ALTER TABLE dbo.Orders NOCHECK CONSTRAINT FK_Orders_Customers;
 
 CREATE NONCLUSTERED INDEX IX_Invoices_IssuedAt
 ON dbo.Invoices (IssuedAtUtc);
 
-ALTER TABLE dbo.Invoices
-ALTER COLUMN TotalAmount DECIMAL(18, 4) NOT NULL;
-
-UPDATE dbo.Invoices SET CurrencyCode = 'USD';
+DROP VIEW dbo.v_ActiveInvoices;
 
 COMMIT;`,
       postgres: `CREATE INDEX idx_users_email ON public.users (email);
 
-ALTER TABLE public.users ADD COLUMN tenant_id uuid NOT NULL;
+ALTER TABLE public.users ALTER COLUMN tenant_id SET NOT NULL;
 
-DROP TABLE public.legacy_sessions;`,
+REFRESH MATERIALIZED VIEW public.mv_daily_revenue;`,
       safe: `// Phase 1 (Expand): Nullable column + online index with lock timeout
 SET XACT_ABORT ON;
 SET LOCK_TIMEOUT 5000;
@@ -1111,56 +1161,94 @@ WITH (ONLINE = ON);`
     function runPlayground() {
       const code = document.getElementById('pg-input').value;
       const findings = [];
+      const migMatch = code.match(/\[?MigrationId\]?\s*=\s*N?'([^']+)'/i);
+      const migId = migMatch ? migMatch[1] : null;
 
       if (/DropTable\s*\(|\bDROP\s+TABLE\b/i.test(code) && !/sqlguard-ignore.*SMG001/i.test(code)) {
-        findings.push({ id: "SMG001", sev: "Error", title: "Destructive DROP TABLE detected",
+        findings.push({ id: "SMG001", sev: "Error", lock: "Sch-M / ACCESS EXCLUSIVE", title: "Destructive DROP TABLE detected",
           msg: "Dropping a table in a forward migration causes irreversible data loss and breaks active pods.",
           fix: "1. Stop reading/writing table in app vN+1\n2. Drain old deployment slots & snapshot backup\n3. Drop table in follow-up release vN+2" });
       }
       if (/DropColumn\s*\(|\bDROP\s+COLUMN\b/i.test(code) && !/sqlguard-ignore.*SMG002/i.test(code)) {
-        findings.push({ id: "SMG002", sev: "Error", title: "Destructive DROP COLUMN detected",
+        findings.push({ id: "SMG002", sev: "Error", lock: "Sch-M / ACCESS EXCLUSIVE", title: "Destructive DROP COLUMN detected",
           msg: "Active blue/green app instances still selecting this column will crash immediately on deploy.",
           fix: "1. Ignore column in EF Core model & deploy app first\n2. Wait for rolling pods to drain\n3. Drop column in a subsequent migration" });
       }
       if (/\bTRUNCATE\s+TABLE\b/i.test(code)) {
-        findings.push({ id: "SMG003", sev: "Error", title: "TRUNCATE TABLE detected",
+        findings.push({ id: "SMG003", sev: "Error", lock: "Sch-M / ACCESS EXCLUSIVE", title: "TRUNCATE TABLE detected",
           msg: "Acquires a Sch-M lock and irreversibly wipes all rows.",
           fix: "Use batched DELETE TOP (5000) loops or an explicit operational runbook." });
       }
       if ((/AddColumn[\s\S]*?nullable:\s*false/i.test(code) && !/defaultValue/i.test(code)) ||
-          (/\bADD\s+(?:COLUMN\s+)?\w+\s+[\w()]+\s+NOT\s+NULL\b/i.test(code) && !/\bDEFAULT\b/i.test(code))) {
-        findings.push({ id: "SMG004", sev: "Error", title: "Non-nullable column added without default",
+          (/\bADD\s+(?:COLUMN\s+)?\[?\w+\]?\s+[\w()]+\s+NOT\s+NULL\b/i.test(code) && !/\bDEFAULT\b/i.test(code))) {
+        findings.push({ id: "SMG004", sev: "Error", lock: "Sch-M / ACCESS EXCLUSIVE", title: "Non-nullable column added without default",
           msg: "Fails immediately or rewrites the table under an exclusive lock on populated tables.",
           fix: "Phase 1: ALTER TABLE ... ADD Col NULL;\nPhase 2: UPDATE TOP (5000) ... WHERE Col IS NULL;\nPhase 3: ALTER TABLE ... ALTER COLUMN Col NOT NULL;" });
+      }
+      if (/\bNOT\s+NULL\s+DEFAULT\s+(?:NEWID|RAND|NEWSEQUENTIALID)\s*\(/i.test(code) || (/nullable:\s*false[\s\S]*?defaultValueSql:\s*"(?:NEWID|RAND)/i.test(code))) {
+        findings.push({ id: "SMG025", sev: "Warning", lock: "Sch-M Full Page Rewrite", title: "NOT NULL column with non-deterministic default (NEWID/RAND)",
+          msg: "Bypasses SQL Server metadata-only defaults and physically rewrites every data page under a Sch-M lock.",
+          fix: "Add column as NULL + DEFAULT NEWID(), backfill in TOP (5000) chunks, then alter to NOT NULL." });
       }
       if (/\bCREATE\s+(?:UNIQUE\s+)?(?:NONCLUSTERED\s+)?INDEX\b/i.test(code) && !/ONLINE\s*=\s*ON|CONCURRENTLY/i.test(code)) {
         const isPg = /\bpublic\.|\buuid\b/i.test(code);
         findings.push({
           id: isPg ? "SMG009" : "SMG005",
           sev: "Warning",
+          lock: isPg ? "SHARE (blocks writes)" : "Shared (S) / Sch-M",
           title: isPg ? "PostgreSQL CREATE INDEX without CONCURRENTLY" : "SQL Server CREATE INDEX without ONLINE = ON",
           msg: "Offline index builds block concurrent INSERT/UPDATE/DELETE writes until completion.",
           fix: isPg ? "CREATE INDEX CONCURRENTLY idx_name ON public.table (col);" : "SET LOCK_TIMEOUT 5000;\nCREATE NONCLUSTERED INDEX ... WITH (ONLINE = ON);"
         });
       }
-      if (/AlterColumn|\bALTER\s+COLUMN\b/i.test(code)) {
-        findings.push({ id: "SMG006", sev: "Warning", title: "ALTER COLUMN lock / table-rebuild hazard",
-          msg: "Type or nullability changes can scan or rebuild the entire table under a Sch-M lock.",
-          fix: "Expand a shadow column with the target type, dual-write + batch backfill, then switch reads." });
+      const maxMatch = code.match(/maxLength:\s*(\d+)[\s\S]*?oldMaxLength:\s*(\d+)/i);
+      if (maxMatch && parseInt(maxMatch[1], 10) < parseInt(maxMatch[2], 10)) {
+        findings.push({ id: "SMG021", sev: "Warning", lock: "Sch-M / ACCESS EXCLUSIVE", title: "Column length narrowing detected",
+          msg: `Shrinking maxLength from ${maxMatch[2]} to ${maxMatch[1]} scans the full table and aborts deploy if any row exceeds ${maxMatch[1]} chars.`,
+          fix: "Verify SELECT MAX(LEN(col)) first or expand-and-contract via a new shadow column." });
+      }
+      if (/\bALTER\s+(?:COLUMN\s+)?\w+\s+SET\s+NOT\s+NULL\b/i.test(code) && !/VALIDATE\s+CONSTRAINT/i.test(code)) {
+        findings.push({ id: "SMG023", sev: "Warning", lock: "ACCESS EXCLUSIVE Table Scan", title: "PostgreSQL SET NOT NULL without pre-validated CHECK",
+          msg: "Scans every row under ACCESS EXCLUSIVE lock unless a validated CHECK (col IS NOT NULL) constraint exists.",
+          fix: "1. ADD CONSTRAINT ck CHECK (col IS NOT NULL) NOT VALID;\n2. VALIDATE CONSTRAINT ck;\n3. ALTER COLUMN col SET NOT NULL;" });
+      }
+      if (/\bNOCHECK\s+CONSTRAINT\b/i.test(code) && !/\bWITH\s+CHECK\s+CHECK\s+CONSTRAINT\b/i.test(code)) {
+        findings.push({ id: "SMG024", sev: "Error", lock: "Untrusted Constraint (is_not_trusted)", title: "Constraint disabled without WITH CHECK re-enable",
+          msg: "Leaves referential integrity disabled or untrusted by the SQL Server query optimizer.",
+          fix: "ALTER TABLE dbo.Orders WITH CHECK CHECK CONSTRAINT FK_Orders_Customers;" });
+      }
+      if (/\bDROP\s+(?:MATERIALIZED\s+)?(?:VIEW|PROCEDURE|PROC|FUNCTION)\b/i.test(code) && !/\bCREATE\s+(?:OR\s+(?:ALTER|REPLACE)\s+)?(?:VIEW|PROCEDURE|PROC|FUNCTION)\b/i.test(code)) {
+        findings.push({ id: "SMG026", sev: "Warning", lock: "Sch-M & Rolling-Deploy Error", title: "Destructive DROP VIEW / PROCEDURE / FUNCTION",
+          msg: "Dropping a routine or view without recreating it breaks active application pods during rolling deploys.",
+          fix: "Use CREATE OR ALTER / CREATE OR REPLACE, or decouple callers one release before dropping." });
+      }
+      if (/\bALTER\s+INDEX\b[\s\S]*?\bREBUILD\b/i.test(code) && !/ONLINE\s*=\s*ON/i.test(code)) {
+        findings.push({ id: "SMG027", sev: "Warning", lock: "Shared (S) / Sch-M Lock", title: "ALTER INDEX REBUILD without ONLINE = ON",
+          msg: "Offline index rebuild blocks concurrent traffic across the table.",
+          fix: "ALTER INDEX ... REBUILD WITH (ONLINE = ON); -- or REORGANIZE on Standard Edition" });
+      }
+      if (/\bVACUUM\s+(?:\([^)]*FULL[^)]*\)|FULL)\b|\bCLUSTER\s+\w+/i.test(code)) {
+        findings.push({ id: "SMG028", sev: "Warning", lock: "ACCESS EXCLUSIVE Full Rewrite", title: "PostgreSQL VACUUM FULL or CLUSTER in migration",
+          msg: "Rewrites the entire table under ACCESS EXCLUSIVE lock, blocking all reads and writes.",
+          fix: "Run VACUUM (ANALYZE) or use pg_repack out-of-band." });
+      }
+      if ((/AddForeignKey[\s\S]*?ReferentialAction\.Cascade/i.test(code) || /\bFOREIGN\s+KEY\b[\s\S]*?\bON\s+DELETE\s+CASCADE\b/i.test(code)) && !/CreateTable|\bCREATE\s+TABLE\b/i.test(code)) {
+        findings.push({ id: "SMG029", sev: "Warning", lock: "Cross-Table (X) Lock Escalation", title: "ON DELETE CASCADE added to existing table",
+          msg: "Retroactive cascade deletes on populated tables risk mass child-row deletion and lock escalation.",
+          fix: "Prefer ReferentialAction.Restrict / NoAction and batch-delete child records explicitly." });
+      }
+      if (/\b(?:REFRESH\s+MATERIALIZED\s+VIEW|REINDEX\s+(?:INDEX|TABLE|SCHEMA|DATABASE))\b(?!\s+CONCURRENTLY)/i.test(code)) {
+        findings.push({ id: "SMG030", sev: "Warning", lock: "ACCESS EXCLUSIVE (blocks SELECTs)", title: "REFRESH MATERIALIZED VIEW / REINDEX without CONCURRENTLY",
+          msg: "Blocks all concurrent SELECT queries on the view or table until rebuild completes.",
+          fix: "REFRESH MATERIALIZED VIEW CONCURRENTLY ...; / REINDEX INDEX CONCURRENTLY ...;" });
       }
       if (/AddForeignKey|\bFOREIGN\s+KEY\b/i.test(code) && !/CreateIndex|\bCREATE\s+.*INDEX\b/i.test(code)) {
-        findings.push({ id: "SMG007", sev: "Warning", title: "Foreign key added without matching index",
+        findings.push({ id: "SMG007", sev: "Warning", lock: "Table-Scan Lock Escalation", title: "Foreign key added without matching index",
           msg: "Unindexed FK columns cause full table scans on joins and cascading parent deletes.",
           fix: "Add migrationBuilder.CreateIndex(...) on the FK column in the same migration." });
       }
-      const muts = code.match(/\b(?:UPDATE|DELETE\s+FROM)\s+[^;]+/gi) || [];
-      if (muts.some(m => !/\bWHERE\b/i.test(m))) {
-        findings.push({ id: "SMG010", sev: "Error", title: "Unbounded UPDATE / DELETE without WHERE",
-          msg: "Mutates every row in the table in a single transaction, risking log exhaustion and full table locks.",
-          fix: "Add an explicit WHERE filter and batch in chunks: UPDATE TOP (5000) ... WHERE ..." });
-      }
       if (/\bBEGIN\s+TRAN/i.test(code) && !/XACT_ABORT\s+ON/i.test(code)) {
-        findings.push({ id: "SMG013", sev: "Info", title: "Transactional T-SQL missing SET XACT_ABORT ON",
+        findings.push({ id: "SMG013", sev: "Info", lock: "Orphaned Transaction Lock Leak", title: "Transactional T-SQL missing SET XACT_ABORT ON",
           msg: "Without XACT_ABORT ON, mid-batch errors in SQL Server can leave transactions open.",
           fix: "Prepend SET XACT_ABORT ON; SET LOCK_TIMEOUT 5000;" });
       }
@@ -1190,99 +1278,142 @@ WITH (ONLINE = ON);`
 
       document.getElementById('pg-output').innerHTML = findings.map(f => {
         const cls = f.sev === "Error" ? "b-err" : f.sev === "Warning" ? "b-warn" : "b-info";
+        const migTag = migId ? `<span class="badge b-dial" style="font-family:var(--mono);font-size:10.5px">MigrationId: ${escapeHtml(migId)}</span>` : "";
         return `<div class="pg-item">
-          <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
+          <div style="display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin-bottom:5px">
             <span class="badge ${cls}">${f.sev}</span>
             <strong style="font-family:var(--mono);color:var(--accent)">${f.id}</strong>
             <strong>${f.title}</strong>
+            <span class="badge b-lock">${escapeHtml(f.lock)}</span>
+            ${migTag}
           </div>
-          <div style="color:var(--text-dim)">${f.msg}</div>
-          <div class="pg-fix">${f.fix}</div>
+          <div style="color:var(--text-dim)">${escapeHtml(f.msg)}</div>
+          <div class="pg-fix">${escapeHtml(f.fix)}</div>
         </div>`;
       }).join('');
     }
 
     const RULES = [
-      ["SMG001","Error","All","Destructive DROP TABLE detected",
+      ["SMG001","Error","All","Sch-M / ACCESS EXCLUSIVE","Destructive DROP TABLE detected",
        "Dropping a table in a forward migration causes irreversible data loss and crashes active pods during rolling or blue/green deployments.",
        "migrationBuilder.DropTable(name: \"LegacyOrders\");",
        "// Release N: remove DbSet & code references\n// Release N+1 (after slot drain & backup):\n// sqlguard-ignore: SMG001 -- decommissioned in v2.4\nmigrationBuilder.DropTable(name: \"LegacyOrders\");"],
-      ["SMG002","Error","All","Destructive DROP COLUMN detected",
+      ["SMG002","Error","All","Sch-M / ACCESS EXCLUSIVE","Destructive DROP COLUMN detected",
        "Older application instances still running during a deployment continue selecting removed columns, causing immediate 500 SQL errors.",
        "migrationBuilder.DropColumn(\"LegacyStatus\", \"Orders\");",
        "// 1. Ignore property in OnModelCreating & deploy app\n// 2. Drop column in next release:\n// sqlguard-ignore: SMG002 -- unreferenced since v2.4\nmigrationBuilder.DropColumn(\"LegacyStatus\", \"Orders\");"],
-      ["SMG003","Error","All","TRUNCATE TABLE detected in migration",
+      ["SMG003","Error","All","Sch-M / ACCESS EXCLUSIVE","TRUNCATE TABLE detected in migration",
        "TRUNCATE TABLE acquires a schema-modification (Sch-M) lock and wipes data irreversibly without row-level logging.",
        "TRUNCATE TABLE dbo.AuditEvents;",
        "WHILE 1 = 1 BEGIN\n  DELETE TOP (5000) FROM dbo.AuditEvents WHERE CreatedUtc < '2025-01-01';\n  IF @@ROWCOUNT = 0 BREAK;\nEND"],
-      ["SMG004","Error","All","Non-nullable column added without default value",
+      ["SMG004","Error","All","Sch-M / ACCESS EXCLUSIVE","Non-nullable column added without default value",
        "Adding a NOT NULL column without a default fails immediately on populated tables (context-aware: skips tables created earlier in the same migration).",
        "migrationBuilder.AddColumn<Guid>(\n  \"TenantId\", \"Orders\", nullable: false);",
        "// 1. Expand nullable:\nmigrationBuilder.AddColumn<Guid>(\"TenantId\", \"Orders\", nullable: true);\n// 2. Batch backfill rows\n// 3. Contract to NOT NULL in follow-up migration"],
-      ["SMG005","Warning","SQL Server","SQL Server CREATE INDEX without ONLINE = ON",
+      ["SMG005","Warning","SQL Server","Shared (S) / Sch-M Lock","SQL Server CREATE INDEX without ONLINE = ON",
        "Offline index builds acquire shared/table locks that block concurrent writes for minutes on large production tables. Edition-aware for Standard vs Azure/Enterprise.",
        "CREATE NONCLUSTERED INDEX IX_Orders_CustomerId\nON dbo.Orders (CustomerId);",
        "SET LOCK_TIMEOUT 5000;\nCREATE NONCLUSTERED INDEX IX_Orders_CustomerId\nON dbo.Orders (CustomerId) WITH (ONLINE = ON);"],
-      ["SMG006","Warning","All","ALTER COLUMN lock / table-rebuild hazard",
-       "Changing column types or narrowing lengths can rewrite every data page under an exclusive Sch-M / ACCESS EXCLUSIVE lock. EF Core changes that are quick on every table, such as a new default, are skipped when the file shows it targets SQL Server or PostgreSQL.",
+      ["SMG006","Warning","All","Sch-M / ACCESS EXCLUSIVE","ALTER COLUMN lock / table-rebuild hazard",
+       "Changing column types or nullability can rewrite every data page or nonclustered index under an exclusive lock. Skips EF Core changes known to be metadata-only.",
        "ALTER TABLE dbo.Invoices\nALTER COLUMN Amount DECIMAL(18,4) NOT NULL;",
        "-- 1. Add shadow column AmountV2 DECIMAL(18,4) NULL\n-- 2. Dual-write & batch backfill\n-- 3. Switch app reads, then drop old column later"],
-      ["SMG007","Warning","All","Foreign key added without a matching index",
+      ["SMG007","Warning","All","Table-Scan Lock Escalation","Foreign key added without a matching index",
        "Neither SQL Server nor PostgreSQL auto-indexes foreign key columns; missing FK indexes trigger full table scans on joins and parent deletes.",
        "migrationBuilder.AddForeignKey(\n  \"FK_Orders_Users\", \"Orders\", \"UserId\", \"Users\");",
        "migrationBuilder.CreateIndex(\"IX_Orders_UserId\", \"Orders\", \"UserId\");\nmigrationBuilder.AddForeignKey(\n  \"FK_Orders_Users\", \"Orders\", \"UserId\", \"Users\");"],
-      ["SMG008","Warning","All","In-place rename breaks zero-downtime deployments",
-       "Renaming a table or column in place breaks running instances expecting the old identifier during rolling rollouts.",
+      ["SMG008","Warning","All","Sch-M & Rolling-Deploy Error","In-place rename breaks zero-downtime deployments",
+       "Renaming a table or column in place breaks running instances expecting the old identifier during rolling rollouts (skips safe index renames).",
        "migrationBuilder.RenameColumn(\n  \"Fname\", \"Users\", \"FirstName\");",
        "// Add FirstName, dual-write Fname + FirstName,\n// backfill, switch reads, then drop Fname in vN+2"],
-      ["SMG009","Warning","PostgreSQL","PostgreSQL CREATE INDEX without CONCURRENTLY",
+      ["SMG009","Warning","PostgreSQL","SHARE Lock (blocks writes)","PostgreSQL CREATE INDEX without CONCURRENTLY",
        "Standard CREATE INDEX in PostgreSQL blocks all INSERT, UPDATE, and DELETE writes on the target table until index build finishes.",
        "CREATE INDEX idx_orders_user ON public.orders (user_id);",
        "CREATE INDEX CONCURRENTLY idx_orders_user\nON public.orders (user_id);"],
-      ["SMG010","Error","All","Unbounded UPDATE / DELETE without WHERE clause",
+      ["SMG010","Error","All","Exclusive (X) + Log Exhaustion","Unbounded UPDATE / DELETE without WHERE clause",
        "Mutating or deleting every row in one statement bloats the transaction log and escalates to an exclusive full-table lock.",
        "UPDATE dbo.Orders SET IsArchived = 0;",
        "WHILE 1 = 1 BEGIN\n  UPDATE TOP (5000) dbo.Orders SET IsArchived = 0 WHERE IsArchived IS NULL;\n  IF @@ROWCOUNT = 0 BREAK;\nEND"],
-      ["SMG011","Warning","SQL Server","ADD CONSTRAINT without WITH NOCHECK",
+      ["SMG011","Warning","SQL Server","Sch-M Validation Scan","ADD CONSTRAINT without WITH NOCHECK",
        "Adding a CHECK or FOREIGN KEY constraint with immediate validation scans the entire table under a Sch-M lock.",
        "ALTER TABLE dbo.Orders ADD CONSTRAINT CK_Pos\nCHECK (Total >= 0);",
        "ALTER TABLE dbo.Orders WITH NOCHECK ADD CONSTRAINT CK_Pos CHECK (Total >= 0);\nALTER TABLE dbo.Orders WITH CHECK CHECK CONSTRAINT CK_Pos;"],
-      ["SMG012","Warning","SQL Server","Dynamic SQL execution inside migration",
+      ["SMG012","Warning","SQL Server","Opaque Runtime Lock Surface","Dynamic SQL execution inside migration",
        "Executing dynamic strings via sp_executesql or EXEC(...) hides DDL mutations from static analysis and reviewers.",
        "EXEC('ALTER TABLE dbo.Orders DROP COLUMN OldCol');",
        "-- Replace dynamic SQL with explicit, static DDL\n-- so AST analyzers and reviewers can verify locks."],
-      ["SMG013","Info","SQL Server","Multi-statement T-SQL missing SET XACT_ABORT ON",
+      ["SMG013","Info","SQL Server","Orphaned Transaction Lock Leak","Multi-statement T-SQL missing SET XACT_ABORT ON",
        "Without SET XACT_ABORT ON, a runtime statement failure mid-transaction can leave locks open or partially apply changes.",
        "BEGIN TRAN;\nALTER TABLE dbo.A ADD X INT NULL;\nALTER TABLE dbo.B ADD Y INT NULL;\nCOMMIT;",
        "SET XACT_ABORT ON;\nBEGIN TRAN;\nALTER TABLE dbo.A ADD X INT NULL;\nALTER TABLE dbo.B ADD Y INT NULL;\nCOMMIT;"],
-      ["SMG014","Info","SQL Server","Transactional DDL missing SET LOCK_TIMEOUT",
+      ["SMG014","Info","SQL Server","Sch-M Wait Queue Convoy","Transactional DDL missing SET LOCK_TIMEOUT",
        "Waiting indefinitely for a Sch-M lock queues all incoming SELECT and UPDATE queries behind the blocked DDL session.",
        "BEGIN TRAN;\nALTER TABLE dbo.Orders ALTER COLUMN Code VARCHAR(32);\nCOMMIT;",
        "SET XACT_ABORT ON;\nSET LOCK_TIMEOUT 5000;\nBEGIN TRAN;\nALTER TABLE dbo.Orders ALTER COLUMN Code VARCHAR(32);\nCOMMIT;"],
-      ["SMG015","Warning","All","DROP INDEX without ONLINE = ON / CONCURRENTLY",
+      ["SMG015","Warning","All","Sch-M / ACCESS EXCLUSIVE","DROP INDEX without ONLINE = ON / CONCURRENTLY",
        "Offline index drops can acquire blocking locks and instantly regress production query plans that still rely on the index.",
        "DROP INDEX IX_Orders_Legacy ON dbo.Orders;",
        "DROP INDEX IX_Orders_Legacy ON dbo.Orders\nWITH (ONLINE = ON);"],
-      ["SMG016","Warning","All","Unbatched UPDATE / DELETE backfill in migration",
+      ["SMG016","Warning","All","Row/Page -> Table (X) Escalation","Unbatched UPDATE / DELETE backfill in migration",
        "Even with a WHERE clause, updating millions of rows in one statement triggers SQL Server lock escalation (>5,000 locks).",
        "UPDATE dbo.Orders SET Region = 'US'\nWHERE Region IS NULL;",
        "WHILE 1 = 1 BEGIN\n  UPDATE TOP (5000) dbo.Orders SET Region = 'US' WHERE Region IS NULL;\n  IF @@ROWCOUNT = 0 BREAK;\nEND"],
-      ["SMG017","Info","All","Unbounded NVARCHAR(MAX) / VARCHAR(MAX) column",
-       "Accidental MAX columns inflate query memory grants and cannot be used as b-tree index key columns.",
+      ["SMG017","Info","All","LOB Off-Row & Memory Grant","Unbounded NVARCHAR(MAX) / VARCHAR(MAX) column",
+       "Accidental MAX columns inflate query memory grants and cannot be used as B-tree index key columns.",
        "migrationBuilder.AddColumn<string>(\n  \"Status\", \"Orders\", type: \"nvarchar(max)\");",
        "migrationBuilder.AddColumn<string>(\n  \"Status\", \"Orders\", maxLength: 64, nullable: true);"],
-      ["SMG018","Warning","All","SELECT * used in CREATE VIEW or INSERT",
+      ["SMG018","Warning","All","Schema-Drift View Corruption","SELECT * used in CREATE VIEW or INSERT",
        "SELECT * couples views and inserts to physical column order, silently corrupting or breaking queries when columns change.",
        "CREATE VIEW dbo.ActiveOrders AS\nSELECT * FROM dbo.Orders WHERE IsActive = 1;",
        "CREATE VIEW dbo.ActiveOrders AS\nSELECT Id, CustomerId, TotalAmount FROM dbo.Orders WHERE IsActive = 1;"],
-      ["SMG019","Warning","All","Duplicate / redundant index across migrations",
+      ["SMG019","Warning","All","Permanent Write Amplification","Duplicate / redundant index across migrations",
        "Stateful SchemaTimeline catches indexes created on the exact same table and column signature as an earlier migration.",
        "-- Migration 004:\nCREATE INDEX IX_Orders_Cust2 ON dbo.Orders (CustomerId);",
        "-- Reuse existing IX_Orders_CustomerId from Migration 001\n-- or consolidate INCLUDE columns cleanly."],
-      ["SMG020","Warning","All","CREATE TABLE missing PRIMARY KEY",
+      ["SMG020","Warning","All","Heap Contention & CDC Block","CREATE TABLE missing PRIMARY KEY",
        "Tables without a PRIMARY KEY become fragmented SQL Server heaps and break Azure SQL / PostgreSQL logical replication & CDC.",
        "CREATE TABLE dbo.WebhookLogs (\n  Payload NVARCHAR(1000) NOT NULL\n);",
-       "CREATE TABLE dbo.WebhookLogs (\n  Id BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_WebhookLogs PRIMARY KEY,\n  Payload NVARCHAR(1000) NOT NULL\n);"]
+       "CREATE TABLE dbo.WebhookLogs (\n  Id BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT PK_WebhookLogs PRIMARY KEY,\n  Payload NVARCHAR(1000) NOT NULL\n);"],
+      ["SMG021","Warning","All","Sch-M Scan + Truncation Failure","Column length narrowing or precision reduction",
+       "Shrinking maxLength, decimal precision/scale, or integer width forces a full-table validation scan under an exclusive lock and fails deployment if any row exceeds the smaller bound.",
+       "migrationBuilder.AlterColumn<string>(\n  name: \"Code\", table: \"Orders\",\n  type: \"nvarchar(50)\", maxLength: 50,\n  oldType: \"nvarchar(200)\", oldMaxLength: 200);",
+       "-- 1. Check SELECT MAX(LEN(Code)) FROM dbo.Orders;\n-- 2. Add CodeV2 NVARCHAR(50) NULL, dual-write & backfill\n-- 3. Switch reads, then drop old column in release vN+2"],
+      ["SMG022","Warning","SQL Server","B-Tree Page-Split Contention","Clustered index or PRIMARY KEY on random UNIQUEIDENTIFIER",
+       "A clustered PRIMARY KEY on a non-sequential Guid inserts rows into random B-tree pages, causing severe page-split latch contention and 40%+ page fragmentation.",
+       "CREATE TABLE dbo.Events (\n  Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY,\n  Payload NVARCHAR(500) NOT NULL\n);",
+       "CREATE TABLE dbo.Events (\n  Id UNIQUEIDENTIFIER NOT NULL DEFAULT NEWSEQUENTIALID(),\n  Payload NVARCHAR(500) NOT NULL,\n  CONSTRAINT PK_Events PRIMARY KEY CLUSTERED (Id)\n);"],
+      ["SMG023","Warning","PostgreSQL","ACCESS EXCLUSIVE Table Scan","PostgreSQL SET NOT NULL without pre-validated CHECK",
+       "Running ALTER COLUMN ... SET NOT NULL on a populated PostgreSQL table scans every row under ACCESS EXCLUSIVE lock unless a validated CHECK (col IS NOT NULL) constraint exists.",
+       "ALTER TABLE orders\nALTER COLUMN tenant_id SET NOT NULL;",
+       "ALTER TABLE orders ADD CONSTRAINT ck_tenant_nn CHECK (tenant_id IS NOT NULL) NOT VALID;\nALTER TABLE orders VALIDATE CONSTRAINT ck_tenant_nn;\nALTER TABLE orders ALTER COLUMN tenant_id SET NOT NULL;\nALTER TABLE orders DROP CONSTRAINT ck_tenant_nn;"],
+      ["SMG024","Error","SQL Server","Untrusted Constraint / Integrity Bypass","NOCHECK CONSTRAINT or DISABLE TRIGGER left disabled or untrusted",
+       "Leaving constraints/triggers disabled (or re-enabling a constraint without WITH CHECK) sets is_not_trusted = 1, preventing the SQL Server query optimizer from trusting foreign/check keys.",
+       "ALTER TABLE dbo.Orders NOCHECK CONSTRAINT FK_Orders_Customers;\n-- Bulk backfill\nALTER TABLE dbo.Orders CHECK CONSTRAINT FK_Orders_Customers;",
+       "ALTER TABLE dbo.Orders NOCHECK CONSTRAINT FK_Orders_Customers;\n-- Bulk backfill\nALTER TABLE dbo.Orders WITH CHECK CHECK CONSTRAINT FK_Orders_Customers;"],
+      ["SMG025","Warning","SQL Server","Sch-M Full Page Rewrite","NOT NULL column added with non-deterministic default (NEWID/RAND)",
+       "While constant NOT NULL defaults are metadata-only in SQL Server, runtime per-row functions like NEWID() or RAND() physically rewrite every data page under a Sch-M lock.",
+       "ALTER TABLE dbo.Orders\nADD PublicId UNIQUEIDENTIFIER NOT NULL DEFAULT NEWID();",
+       "ALTER TABLE dbo.Orders ADD PublicId UNIQUEIDENTIFIER NULL DEFAULT NEWID();\n-- Backfill NULL rows in TOP (5000) batches\nALTER TABLE dbo.Orders ALTER COLUMN PublicId UNIQUEIDENTIFIER NOT NULL;"],
+      ["SMG026","Warning","All","Sch-M & Rolling-Deploy Error","Destructive DROP VIEW / PROCEDURE / FUNCTION without replacement",
+       "Dropping a view, stored procedure, or function without recreating it breaks active application instances calling it during rolling deployments (skips temporary helper procs created in the same script).",
+       "DROP VIEW dbo.v_ActiveOrders;",
+       "CREATE OR ALTER VIEW dbo.v_ActiveOrders AS\nSELECT Id, CustomerId, Status FROM dbo.Orders WHERE IsActive = 1;"],
+      ["SMG027","Warning","SQL Server","Shared (S) / Sch-M Lock","SQL Server ALTER INDEX REBUILD without ONLINE = ON",
+       "Running ALTER INDEX ... REBUILD offline holds blocking locks across the table for the full rebuild duration (edition-aware for SQL Server Standard vs Azure/Enterprise).",
+       "ALTER INDEX IX_Orders_CustomerId ON dbo.Orders REBUILD;",
+       "SET LOCK_TIMEOUT 5000;\nALTER INDEX IX_Orders_CustomerId ON dbo.Orders REBUILD WITH (ONLINE = ON);"],
+      ["SMG028","Warning","PostgreSQL","ACCESS EXCLUSIVE Full Rewrite","PostgreSQL VACUUM FULL or CLUSTER inside migration",
+       "VACUUM FULL and CLUSTER rewrite the entire table onto new disk files under an ACCESS EXCLUSIVE lock, blocking all SELECTs and writes while consuming 2x disk space.",
+       "VACUUM FULL public.orders;",
+       "-- Use non-blocking VACUUM (ANALYZE) or run pg_repack out-of-band:\nVACUUM (ANALYZE) public.orders;"],
+      ["SMG029","Warning","All","Cross-Table (X) Lock Escalation","Foreign key with ON DELETE CASCADE added to existing table",
+       "Retroactively adding ON DELETE CASCADE (ReferentialAction.Cascade) to an existing populated table risks accidental multi-table data wipes and lock escalation (skips newly created tables).",
+       "migrationBuilder.AddForeignKey(\n  name: \"FK_Lines_Orders\", table: \"OrderLines\", column: \"OrderId\",\n  principalTable: \"Orders\", onDelete: ReferentialAction.Cascade);",
+       "migrationBuilder.CreateIndex(\"IX_OrderLines_OrderId\", \"OrderLines\", \"OrderId\");\nmigrationBuilder.AddForeignKey(\n  name: \"FK_Lines_Orders\", table: \"OrderLines\", column: \"OrderId\",\n  principalTable: \"Orders\", onDelete: ReferentialAction.Restrict);"],
+      ["SMG030","Warning","PostgreSQL","ACCESS EXCLUSIVE (blocks SELECTs)","PostgreSQL REFRESH MATERIALIZED VIEW or REINDEX without CONCURRENTLY",
+       "Running REFRESH MATERIALIZED VIEW or REINDEX without CONCURRENTLY holds an ACCESS EXCLUSIVE lock that blocks all production SELECT queries until completion.",
+       "REFRESH MATERIALIZED VIEW public.mv_daily_revenue;",
+       "REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_daily_revenue;\nREINDEX INDEX CONCURRENTLY public.ix_orders_customer_id;"]
     ];
 
     let activeFilter = "all";
@@ -1300,16 +1431,16 @@ WITH (ONLINE = ON);`
 
     function renderRules() {
       const q = document.getElementById('rule-search').value.trim().toLowerCase();
-      const filtered = RULES.filter(([id, sev, dial, title, desc, bad, good]) => {
+      const filtered = RULES.filter(([id, sev, dial, lock, title, desc, bad, good]) => {
         if (activeFilter !== "all") {
           if (["Error","Warning","Info"].includes(activeFilter) && sev !== activeFilter) return false;
           if (["SQL Server","PostgreSQL"].includes(activeFilter) && dial !== activeFilter && dial !== "All") return false;
         }
         if (!q) return true;
-        return [id, sev, dial, title, desc, bad, good].join(" ").toLowerCase().includes(q);
+        return [id, sev, dial, lock, title, desc, bad, good].join(" ").toLowerCase().includes(q);
       });
 
-      document.getElementById('rules-list').innerHTML = filtered.map(([id, sev, dial, title, desc, bad, good]) => {
+      document.getElementById('rules-list').innerHTML = filtered.map(([id, sev, dial, lock, title, desc, bad, good]) => {
         const cls = sev === "Error" ? "b-err" : sev === "Warning" ? "b-warn" : "b-info";
         return `<article class="rule-card" id="${id}">
           <div class="rule-top">
@@ -1317,7 +1448,8 @@ WITH (ONLINE = ON);`
               <a class="rule-id" href="#${id}">${id}</a>
               <span class="rule-name">${escapeHtml(title)}</span>
             </div>
-            <div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+              <span class="badge b-lock">${escapeHtml(lock)}</span>
               <span class="badge ${cls}">${sev}</span>
               <span class="badge b-dial">${dial}</span>
             </div>

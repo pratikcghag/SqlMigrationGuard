@@ -34,6 +34,18 @@ public sealed class RuleCoverageTests
     [InlineData("SMG018", "INSERT INTO dbo.A SELECT * FROM dbo.B;")]
     [InlineData("SMG019", "CREATE INDEX IX_1 ON dbo.Orders (Code); CREATE INDEX IX_2 ON dbo.Orders (Code);")]
     [InlineData("SMG020", "CREATE TABLE dbo.Staging (Id INT NOT NULL);")]
+    [InlineData("SMG021", "ALTER TABLE dbo.Orders ADD Code NVARCHAR(200) NULL;\nGO\nALTER TABLE dbo.Orders ALTER COLUMN Code NVARCHAR(50) NULL;")]
+    [InlineData("SMG022", "CREATE TABLE dbo.Events (Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY, Body NVARCHAR(100));")]
+    [InlineData("SMG022", "CREATE TABLE dbo.Events (Id UNIQUEIDENTIFIER NOT NULL DEFAULT NEWID(), CONSTRAINT PK_Events PRIMARY KEY CLUSTERED (Id));")]
+    [InlineData("SMG024", "ALTER TABLE dbo.Orders NOCHECK CONSTRAINT FK_Orders_Customers;")]
+    [InlineData("SMG024", "ALTER TABLE dbo.Orders NOCHECK CONSTRAINT FK_Orders_Customers; ALTER TABLE dbo.Orders CHECK CONSTRAINT FK_Orders_Customers;")]
+    [InlineData("SMG024", "DISABLE TRIGGER trg_Audit ON dbo.Orders;")]
+    [InlineData("SMG025", "ALTER TABLE dbo.Orders ADD PublicId UNIQUEIDENTIFIER NOT NULL DEFAULT NEWID();")]
+    [InlineData("SMG026", "DROP VIEW dbo.v_ActiveOrders;")]
+    [InlineData("SMG026", "DROP PROCEDURE dbo.usp_SyncOrders;")]
+    [InlineData("SMG026", "DROP FUNCTION dbo.fn_CalcTax;")]
+    [InlineData("SMG027", "ALTER INDEX IX_Orders_Code ON dbo.Orders REBUILD;")]
+    [InlineData("SMG029", "ALTER TABLE dbo.OrderLines ADD CONSTRAINT FK_Lines_Orders FOREIGN KEY (OrderId) REFERENCES dbo.Orders (Id) ON DELETE CASCADE;")]
     public void SqlServer_CatchesHazard(string ruleId, string sql) =>
         Assert.Contains(ruleId, Scan(sql, DatabaseDialect.SqlServer));
 
@@ -67,6 +79,20 @@ public sealed class RuleCoverageTests
     [InlineData("SMG019", "CREATE INDEX IX_1 ON dbo.Orders (Code); CREATE INDEX IX_2 ON dbo.Orders (Code, Status);")]
     [InlineData("SMG020", "CREATE TABLE dbo.Staging (Id INT NOT NULL PRIMARY KEY);")]
     [InlineData("SMG020", "CREATE TABLE #Batch (Id INT NOT NULL);")]
+    [InlineData("SMG021", "ALTER TABLE dbo.Orders ADD Code NVARCHAR(50) NULL;\nGO\nALTER TABLE dbo.Orders ALTER COLUMN Code NVARCHAR(200) NULL;")]
+    [InlineData("SMG021", "CREATE TABLE dbo.N (Id INT PRIMARY KEY, Code NVARCHAR(200)); ALTER TABLE dbo.N ALTER COLUMN Code NVARCHAR(50);")]
+    [InlineData("SMG022", "CREATE TABLE dbo.Events (Id UNIQUEIDENTIFIER NOT NULL DEFAULT NEWSEQUENTIALID() PRIMARY KEY);")]
+    [InlineData("SMG022", "CREATE TABLE dbo.Events (Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY NONCLUSTERED);")]
+    [InlineData("SMG024", "ALTER TABLE dbo.Orders NOCHECK CONSTRAINT FK_Orders_Customers; ALTER TABLE dbo.Orders WITH CHECK CHECK CONSTRAINT FK_Orders_Customers;")]
+    [InlineData("SMG024", "DISABLE TRIGGER trg_Audit ON dbo.Orders; ENABLE TRIGGER trg_Audit ON dbo.Orders;")]
+    [InlineData("SMG025", "ALTER TABLE dbo.Orders ADD PublicId UNIQUEIDENTIFIER NULL DEFAULT NEWID();")]
+    [InlineData("SMG025", "ALTER TABLE dbo.Orders ADD IsActive BIT NOT NULL DEFAULT 1;")]
+    [InlineData("SMG026", "DROP VIEW IF EXISTS dbo.v_ActiveOrders;\nGO\nCREATE VIEW dbo.v_ActiveOrders AS SELECT Id FROM dbo.Orders;")]
+    [InlineData("SMG026", "CREATE PROCEDURE dbo.TempHelper AS SELECT 1;\nGO\nEXEC dbo.TempHelper;\nGO\nDROP PROCEDURE dbo.TempHelper;")]
+    [InlineData("SMG027", "ALTER INDEX IX_Orders_Code ON dbo.Orders REBUILD WITH (ONLINE = ON);")]
+    [InlineData("SMG027", "ALTER INDEX IX_Orders_Code ON dbo.Orders REORGANIZE;")]
+    [InlineData("SMG029", "ALTER TABLE dbo.OrderLines ADD CONSTRAINT FK_Lines_Orders FOREIGN KEY (OrderId) REFERENCES dbo.Orders (Id) ON DELETE NO ACTION;")]
+    [InlineData("SMG029", "CREATE TABLE dbo.OrderLines (Id INT PRIMARY KEY, OrderId INT NOT NULL REFERENCES dbo.Orders(Id) ON DELETE CASCADE);")]
     public void SqlServer_StaysQuietOnSafeEquivalent(string ruleId, string sql) =>
         Assert.DoesNotContain(ruleId, Scan(sql, DatabaseDialect.SqlServer));
 
@@ -84,6 +110,16 @@ public sealed class RuleCoverageTests
     [InlineData("SMG016", "UPDATE orders SET total = total::numeric WHERE total IS NOT NULL;")]
     [InlineData("SMG018", "CREATE MATERIALIZED VIEW v AS SELECT * FROM orders;")]
     [InlineData("SMG020", "CREATE TABLE IF NOT EXISTS staging (id uuid NOT NULL, body jsonb);")]
+    [InlineData("SMG021", "ALTER TABLE orders ADD COLUMN code character varying(200);\nALTER TABLE orders ALTER COLUMN code TYPE character varying(50);")]
+    [InlineData("SMG023", "ALTER TABLE orders ALTER COLUMN tenant_id SET NOT NULL;")]
+    [InlineData("SMG026", "DROP VIEW IF EXISTS v_active_orders;")]
+    [InlineData("SMG026", "DROP FUNCTION IF EXISTS calc_tax;")]
+    [InlineData("SMG028", "VACUUM FULL orders;")]
+    [InlineData("SMG028", "VACUUM (FULL, ANALYZE) orders;")]
+    [InlineData("SMG028", "CLUSTER orders USING ix_orders_code;")]
+    [InlineData("SMG029", "ALTER TABLE order_lines ADD CONSTRAINT fk_lines FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE CASCADE;")]
+    [InlineData("SMG030", "REFRESH MATERIALIZED VIEW mv_daily_sales;")]
+    [InlineData("SMG030", "REINDEX INDEX ix_orders_code;")]
     public void PostgreSql_CatchesHazard(string ruleId, string sql) =>
         Assert.Contains(ruleId, Scan(sql, DatabaseDialect.PostgreSql));
 
@@ -96,6 +132,16 @@ public sealed class RuleCoverageTests
     [InlineData("SMG010", "SELECT id FROM orders WHERE id = 1 FOR UPDATE SKIP LOCKED;")]
     [InlineData("SMG015", "DROP INDEX CONCURRENTLY IF EXISTS ix_code;")]
     [InlineData("SMG020", "CREATE TABLE IF NOT EXISTS staging (id uuid PRIMARY KEY, body jsonb);")]
+    [InlineData("SMG021", "ALTER TABLE orders ADD COLUMN code character varying(50);\nALTER TABLE orders ALTER COLUMN code TYPE character varying(200);")]
+    [InlineData("SMG023", "ALTER TABLE orders ADD CONSTRAINT ck_nn CHECK (tenant_id IS NOT NULL) NOT VALID;\nALTER TABLE orders VALIDATE CONSTRAINT ck_nn;\nALTER TABLE orders ALTER COLUMN tenant_id SET NOT NULL;")]
+    [InlineData("SMG026", "DROP VIEW IF EXISTS v_active_orders;\nCREATE VIEW v_active_orders AS SELECT id FROM orders;")]
+    [InlineData("SMG028", "VACUUM ANALYZE orders;")]
+    [InlineData("SMG028", "ALTER TABLE orders CLUSTER ON ix_orders_code;")]
+    [InlineData("SMG029", "ALTER TABLE order_lines ADD CONSTRAINT fk_lines FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE RESTRICT;")]
+    [InlineData("SMG030", "REFRESH MATERIALIZED VIEW CONCURRENTLY mv_daily_sales;")]
+    [InlineData("SMG030", "REFRESH MATERIALIZED VIEW mv_daily_sales WITH NO DATA;")]
+    [InlineData("SMG030", "REINDEX INDEX CONCURRENTLY ix_orders_code;")]
+    [InlineData("SMG030", "REINDEX (CONCURRENTLY) TABLE orders;")]
     public void PostgreSql_StaysQuietOnSafeEquivalent(string ruleId, string sql) =>
         Assert.DoesNotContain(ruleId, Scan(sql, DatabaseDialect.PostgreSql));
 

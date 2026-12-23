@@ -68,7 +68,7 @@ public sealed class McpStdioServer(MigrationAnalyzer analyzer)
             {
                 protocolVersion = "2024-11-05",
                 capabilities = new { tools = new { } },
-                serverInfo = new { name = "SqlMigrationGuard", version = "4.1.0" }
+                serverInfo = new { name = "SqlMigrationGuard", version = "4.2.0" }
             }),
             "ping" => BuildResult(id, new { }),
             "tools/list" => BuildResult(id, new { tools = GetToolDefinitions() }),
@@ -231,7 +231,8 @@ public sealed class McpStdioServer(MigrationAnalyzer analyzer)
 
         var sampleFinding = new MigrationFinding(
             rule.Metadata.Id, rule.Metadata.DefaultSeverity, "example", 1,
-            rule.Metadata.Title, rule.Metadata.Description, rule.Metadata.Remediation, string.Empty);
+            rule.Metadata.Title, rule.Metadata.Description, rule.Metadata.Remediation, string.Empty,
+            LockImpact: rule.Metadata.LockImpact);
         var plan = ExpandContractPlanner.BuildPlanForFinding(sampleFinding);
 
         return JsonSerializer.Serialize(new
@@ -239,6 +240,7 @@ public sealed class McpStdioServer(MigrationAnalyzer analyzer)
             rule.Metadata.Id,
             severity = rule.Metadata.DefaultSeverity.ToString().ToLowerInvariant(),
             dialect = rule.SupportedDialect.ToString().ToLowerInvariant(),
+            lockImpact = rule.Metadata.LockImpact,
             rule.Metadata.Title,
             rule.Metadata.Description,
             rule.Metadata.Remediation,
@@ -264,6 +266,7 @@ public sealed class McpStdioServer(MigrationAnalyzer analyzer)
             r.Metadata.Id,
             severity = r.Metadata.DefaultSeverity.ToString().ToLowerInvariant(),
             dialect = r.SupportedDialect.ToString().ToLowerInvariant(),
+            lockImpact = r.Metadata.LockImpact,
             r.Metadata.Title,
             r.Metadata.Description,
             r.Metadata.Remediation
@@ -278,14 +281,14 @@ public sealed class McpStdioServer(MigrationAnalyzer analyzer)
         new
         {
             name = "scan_migration_path",
-            description = "Scans a file or directory of EF Core (.cs) and SQL (.sql) migrations for production hazards (respects .sqlguard.json and .sqlguard.baseline.json).",
+            description = "Scans a file or directory of EF Core (.cs), SQL (.sql), and --idempotent deployment scripts for production hazards (respects .sqlguard.json and .sqlguard.baseline.json).",
             inputSchema = new
             {
                 type = "object",
                 properties = new
                 {
                     path = new { type = "string", description = "File or directory path to scan." },
-                    format = new { type = "string", description = "Output format: markdown, pr-comment, text, json, sarif, or html (default: markdown)." },
+                    format = new { type = "string", description = "Output format: markdown, pr-comment, text, json, sarif, html, or azdo (default: markdown)." },
                     applyBaseline = new { type = "boolean", description = "Whether to apply discovered .sqlguard.baseline.json (default: true)." }
                 },
                 required = new[] { "path" }
@@ -302,14 +305,14 @@ public sealed class McpStdioServer(MigrationAnalyzer analyzer)
                 {
                     repoPath = new { type = "string", description = "Path to git repository (defaults to current directory)." },
                     diffBase = new { type = "string", description = "Git base ref to diff against (default: origin/main)." },
-                    format = new { type = "string", description = "Output format: markdown, pr-comment, text, json, or sarif (default: markdown)." }
+                    format = new { type = "string", description = "Output format: markdown, pr-comment, text, json, sarif, or azdo (default: markdown)." }
                 }
             }
         },
         new
         {
             name = "analyze_migration_snippet",
-            description = "Analyzes a raw EF Core C# migration or SQL snippet for destructive or locking hazards with optional engine-edition and protected-table policies.",
+            description = "Analyzes a raw EF Core C# migration, SQL snippet, or --idempotent deployment script for destructive or locking hazards with optional engine-edition and protected-table policies.",
             inputSchema = new
             {
                 type = "object",
@@ -360,13 +363,13 @@ public sealed class McpStdioServer(MigrationAnalyzer analyzer)
         new
         {
             name = "explain_rule",
-            description = "Returns detailed documentation, severity, dialect, and Expand-Contract remediation phases for a specific rule ID (e.g. SMG004).",
+            description = "Returns detailed documentation, severity, dialect, DB lock impact, and Expand-Contract remediation phases for a specific rule ID (e.g. SMG004).",
             inputSchema = new
             {
                 type = "object",
                 properties = new
                 {
-                    ruleId = new { type = "string", description = "Rule ID from SMG001 through SMG020." }
+                    ruleId = new { type = "string", description = "Rule ID from SMG001 through SMG030." }
                 },
                 required = new[] { "ruleId" }
             }
@@ -374,7 +377,7 @@ public sealed class McpStdioServer(MigrationAnalyzer analyzer)
         new
         {
             name = "list_safety_rules",
-            description = "Lists all 20 built-in SqlMigrationGuard safety rules (SMG001-SMG020) with severities, dialects, and remediation guidance.",
+            description = "Lists all 30 built-in SqlMigrationGuard safety rules (SMG001-SMG030) with severities, dialects, DB lock impact, and remediation guidance.",
             inputSchema = new { type = "object", properties = new { } }
         }
     ];

@@ -8,8 +8,8 @@ internal enum SqlTokenKind
     Symbol
 }
 
-/// <param name="Depth">Parenthesis nesting level the token sits at. A bracket itself has the outer level.</param>
-internal sealed record SqlToken(SqlTokenKind Kind, string Text, int Line, int Depth, bool StartsLine)
+// Depth is the parenthesis nesting level the token sits at; a bracket itself has the outer level.
+internal sealed record SqlToken(SqlTokenKind Kind, string Text, int Line, int Depth, bool StartsLine, bool IsDollarQuoted = false)
 {
     public bool IsWord(string word) =>
         Kind == SqlTokenKind.Word && string.Equals(Text, word, StringComparison.OrdinalIgnoreCase);
@@ -25,17 +25,17 @@ internal sealed record SqlToken(SqlTokenKind Kind, string Text, int Line, int De
 /// </summary>
 internal static class SqlTokenizer
 {
-    public static List<SqlToken> Tokenize(string sql)
+    public static List<SqlToken> Tokenize(string sql, int initialLine = 1)
     {
         var tokens = new List<SqlToken>();
         var i = 0;
-        var line = 1;
+        var line = initialLine;
         var depth = 0;
         var startsLine = true;
 
-        void Add(SqlTokenKind kind, string text, int atLine, int atDepth)
+        void Add(SqlTokenKind kind, string text, int atLine, int atDepth, bool isDollarQuoted = false)
         {
-            tokens.Add(new SqlToken(kind, text, atLine, atDepth, startsLine));
+            tokens.Add(new SqlToken(kind, text, atLine, atDepth, startsLine, isDollarQuoted));
             startsLine = false;
         }
 
@@ -82,11 +82,12 @@ internal static class SqlTokenizer
                 AdvanceTo(nameEnd + 1);
                 Add(SqlTokenKind.QuotedName, text, startLine, depth);
             }
-            else if (c == '$' && TryFindDollarQuoteEnd(sql, i, out var dollarEnd))
+            else if (c == '$' && TryFindDollarQuoteEnd(sql, i, out var contentStart, out var contentLength, out var dollarEnd))
             {
                 var startLine = line;
+                var innerText = sql.Substring(contentStart, contentLength);
                 AdvanceTo(dollarEnd);
-                Add(SqlTokenKind.String, string.Empty, startLine, depth);
+                Add(SqlTokenKind.String, innerText, startLine, depth, isDollarQuoted: true);
             }
             else if (IsWordChar(c))
             {
@@ -135,8 +136,11 @@ internal static class SqlTokenizer
                     break;
                 }
             }
+            var hasClosingQuote = end <= sql.Length && end > quote + 1 && sql[end - 1] == '\'';
+            var rawLen = Math.Max(0, (hasClosingQuote ? end - 1 : Math.Min(end, sql.Length)) - (quote + 1));
+            var unescaped = sql.Substring(quote + 1, rawLen).Replace("''", "'");
             AdvanceTo(end);
-            Add(SqlTokenKind.String, string.Empty, startLine, depth);
+            Add(SqlTokenKind.String, unescaped, startLine, depth);
         }
     }
 
@@ -176,16 +180,28 @@ internal static class SqlTokenizer
         return end > start;
     }
 
-    private static bool TryFindDollarQuoteEnd(string sql, int start, out int end)
+    private static bool TryFindDollarQuoteEnd(string sql, int start, out int contentStart, out int contentLength, out int end)
     {
+        contentStart = -1;
+        contentLength = 0;
         end = -1;
         var tagEnd = start + 1;
         while (tagEnd < sql.Length && (char.IsLetterOrDigit(sql[tagEnd]) || sql[tagEnd] == '_')) tagEnd++;
         if (tagEnd >= sql.Length || sql[tagEnd] != '$') return false;
 
         var tag = sql.Substring(start, tagEnd - start + 1);
-        var close = sql.IndexOf(tag, tagEnd + 1, StringComparison.Ordinal);
-        end = close < 0 ? sql.Length : close + tag.Length;
+        contentStart = tagEnd + 1;
+        var close = sql.IndexOf(tag, contentStart, StringComparison.Ordinal);
+        if (close < 0)
+        {
+            contentLength = sql.Length - contentStart;
+            end = sql.Length;
+        }
+        else
+        {
+            contentLength = close - contentStart;
+            end = close + tag.Length;
+        }
         return true;
     }
 }

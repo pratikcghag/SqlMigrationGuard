@@ -1,35 +1,38 @@
 # SqlMigrationGuard
 
-> Static AST migration safety analyzer, Roslyn IDE Analyzer + CodeFix, brownfield baseline engine, zero-downtime Expand-Contract planner, GitHub Action, and JSON-RPC 2.0 stdio MCP server for Entity Framework Core (C#), SQL Server (T-SQL), and PostgreSQL migrations. No live database connection or credentials required.
+> Enterprise static AST migration safety analyzer, Roslyn IDE Analyzer + CodeFix, embeddable .NET SDK, EF Core `--idempotent` script tracker, brownfield baseline engine, zero-downtime Expand-Contract planner, GitHub Action, Azure DevOps gate, and JSON-RPC 2.0 stdio MCP server for Entity Framework Core (C#), SQL Server (T-SQL), and PostgreSQL migrations. No live database connection or credentials required.
 
 - Repository: https://github.com/pratikcghag/SqlMigrationGuard
-- Documentation & Rule Catalog: https://pratikcghag.github.io/SqlMigrationGuard/
+- Documentation & Interactive Playground: https://pratikcghag.github.io/SqlMigrationGuard/
 - Config JSON Schema: https://pratikcghag.github.io/SqlMigrationGuard/schema.json
 - NuGet Global CLI / MCP Tool: https://www.nuget.org/packages/SqlMigrationGuard (`dotnet tool install -g SqlMigrationGuard`)
 - NuGet Roslyn IDE Analyzer: https://www.nuget.org/packages/SqlMigrationGuard.Analyzers (`dotnet add package SqlMigrationGuard.Analyzers`)
+- NuGet Embeddable Core Library: https://www.nuget.org/packages/SqlMigrationGuard.Core (`dotnet add package SqlMigrationGuard.Core`)
 - GitHub Action: https://github.com/marketplace/actions/sqlmigrationguard (`uses: pratikcghag/SqlMigrationGuard@v4`)
 - Official MCP Registry ID: `io.github.pratikcghag/sqlmigrationguard`
-- Latest Version: 4.1.0 (MIT License, targets .NET 8, 9, 10+ and netstandard2.0 for Roslyn analyzers)
+- Latest Version: 4.2.0 (MIT License, targets .NET 8, 9, 10+ and netstandard2.0 for Roslyn analyzers)
 
 ## Core Capabilities
 
-1. **Real parsers for C# and T-SQL:**
+1. **Real AST Parsers for C# and T-SQL + PostgreSQL Scanner:**
    - EF Core C# migrations (`Up(MigrationBuilder)`): parsed via `Microsoft.CodeAnalysis.CSharp` (Roslyn), including embedded `migrationBuilder.Sql(...)` strings, C# 11 multi-line raw string literals (`"""..."""`), `const string` SQL variables, and `nameof(...)`. Ignores `Down()`, `.Designer.cs`, and `ModelSnapshot.cs`.
-   - Raw SQL scripts (`.sql`): parsed via `Microsoft.SqlServer.TransactSql.ScriptDom` (`TSql160Parser`). PostgreSQL syntax that ScriptDom rejects is read by a built-in tokenizer and statement scanner, which is not a full PostgreSQL parser.
-   - The Roslyn IDE analyzer covers 15 of the 20 rules. `SMG009`, `SMG011`, `SMG013`, `SMG014` and `SMG016` run in the CLI, GitHub Action and MCP server only.
-2. **Cross-Migration Schema Timeline:** Evaluates the migrations in each folder chronologically so tables/indexes created in earlier migrations prevent false positives (e.g., `SMG004` on newly created tables, `SMG007` FK index checks) and catch duplicate indexes (`SMG019`), with eviction when tables or indexes are dropped.
-3. **Brownfield Baselining (`sqlguard baseline`):** Generates `.sqlguard.baseline.json` with SHA-256 fingerprints of historical findings so legacy repositories pass CI on Day 1 while blocking new hazards.
-4. **Enterprise Governance (`.sqlguard.json`):**
-   - `engineEdition`: `"azure-sql"`, `"sqlserver-enterprise"`, `"sqlserver-standard"` (prevents recommending unsupported `ONLINE = ON` on SQL Server Standard), `"postgresql-16"`.
+   - Raw SQL scripts (`.sql`): parsed via `Microsoft.SqlServer.TransactSql.ScriptDom` (`TSql160Parser`). PostgreSQL syntax that ScriptDom rejects (including `DO $EF$ ... $EF$;` / `DO $$ ... $$;` anonymous migration blocks) is unwrapped and read by a built-in tokenizer and statement scanner with exact file line numbers.
+   - The Roslyn IDE analyzer covers 22 of the 30 rules (`SMG009`, `SMG011`, `SMG013`, `SMG014`, `SMG016`, `SMG023`, `SMG028`, and `SMG030` run in the CLI, GitHub Action, Azure DevOps gate, Core SDK, and MCP server).
+2. **Database Lock-Impact Metadata:** Every rule and finding includes exact database lock impact (`Sch-M`, `ACCESS EXCLUSIVE`, `SHARE`, `Row/Page -> Table Lock Escalation`, `Untrusted Constraint`) across CLI text, JSON, Markdown, sticky PR comments, SARIF, HTML reports, Azure DevOps annotations, and MCP tools.
+3. **EF Core `--idempotent` & Bundled SQL Script Tracking:** Automatically detects `__EFMigrationsHistory` blocks (`IF NOT EXISTS (SELECT * FROM [__EFMigrationsHistory] WHERE [MigrationId] = N'...')` in T-SQL and `DO $EF$ ... $EF$;` in PostgreSQL) and attributes every finding in a bundled `deploy.sql` artifact to its exact `MigrationId`, while isolating newly created table state per migration block.
+4. **Cross-Migration Schema Timeline:** Evaluates migrations in each folder chronologically so tables, column types, and indexes created in earlier migrations prevent false positives (`SMG004`, `SMG007`) and catch cross-file duplicate indexes (`SMG019`) and column length/precision narrowing (`SMG021`).
+5. **Brownfield Baselining (`sqlguard baseline`):** Generates `.sqlguard.baseline.json` with SHA-256 fingerprints of historical findings so legacy repositories pass CI on Day 1 while blocking new hazards.
+6. **Enterprise Governance (`.sqlguard.json`):**
+   - `engineEdition`: `"azure-sql"`, `"sqlserver-enterprise"`, `"sqlserver-standard"` (prevents recommending unsupported `ONLINE = ON` on SQL Server Standard for `SMG005` and `SMG027`), `"postgresql-16"`.
    - `protectedTables`: Escalates `Warning`/`Info` findings to `Error` on specified high-traffic tables (e.g., `["Orders", "LedgerEntries", "Users"]`).
 
 ## CLI Commands
 
-- `sqlguard scan <path> [--diff-base <git-ref>] [--config <file>] [--baseline <file> | --no-baseline] [--dialect all|sqlserver|postgresql] [--engine <edition>] [--format text|json|markdown|pr-comment|sarif|html] [--fail-on error|warning|none] [-o <file>]`
+- `sqlguard scan <path> [--diff-base <git-ref>] [--config <file>] [--baseline <file> | --no-baseline] [--dialect all|sqlserver|postgresql] [--engine <edition>] [--format text|json|markdown|pr-comment|sarif|html|azdo] [--fail-on error|warning|none] [-o <file>]`
   - Exit codes: `0` = passed, `1` = findings met or exceeded `--fail-on` threshold, `2` = invalid CLI arguments or missing path.
 - `sqlguard baseline <path> [-o .sqlguard.baseline.json]`
 - `sqlguard plan <path> [--diff-base <git-ref>] [--format markdown|json]`
-- `sqlguard init [--dialect all|sqlserver|postgresql] [--engine <edition>] [--github-action] [--force]`
+- `sqlguard init [--dialect all|sqlserver|postgresql] [--engine <edition>] [--github-action] [--azure-pipelines] [--force]`
 - `sqlguard rules`
 - `sqlguard mcp`
 
@@ -40,31 +43,41 @@
 - `analyze_migration_snippet`: `{ "code": "ALTER TABLE Orders ADD TenantId INT NOT NULL;", "kind": "sql", "dialect": "sqlserver", "engineEdition": "azure-sql", "protectedTables": ["Orders"] }`
 - `plan_safe_migration`: `{ "code": "...", "kind": "efcore", "dialect": "all" }`
 - `create_migration_baseline`: `{ "path": "./Migrations" }`
-- `explain_rule`: `{ "ruleId": "SMG004" }`
+- `explain_rule`: `{ "ruleId": "SMG023" }`
 - `list_safety_rules`: `{}`
 
-## Rules (`SMG001`–`SMG020`)
+## Rules (`SMG001`–`SMG030`)
 
-- `SMG001` (Error, All): Destructive `DROP TABLE` / `DropTable`
-- `SMG002` (Error, All): Destructive `DROP COLUMN` / `DropColumn`
-- `SMG003` (Error, All): `TRUNCATE TABLE` in migration
-- `SMG004` (Error, All): Non-nullable column added without default on existing table
-- `SMG005` (Warning, SQL Server): `CREATE INDEX` without `WITH (ONLINE = ON)`
-- `SMG006` (Warning, All): `ALTER COLUMN` / `AlterColumn` table-rebuild lock hazard (EF Core changes that are quick on every table, such as a new default, are skipped when the file shows it targets SQL Server or PostgreSQL)
-- `SMG007` (Warning, All): Foreign key added without matching index
-- `SMG008` (Warning, All): In-place `RenameTable` / `RenameColumn` / `sp_rename`
-- `SMG009` (Warning, PostgreSQL): PostgreSQL `CREATE INDEX` without `CONCURRENTLY`
-- `SMG010` (Error, All): Unbounded `UPDATE` / `DELETE` without `WHERE`
-- `SMG011` (Warning, SQL Server): `ADD CONSTRAINT` without `WITH NOCHECK`
-- `SMG012` (Warning, SQL Server): Dynamic SQL (`sp_executesql` / `EXEC(...)`)
-- `SMG013` (Info, SQL Server): Multi-statement transactional T-SQL missing `SET XACT_ABORT ON`
-- `SMG014` (Info, SQL Server): Transactional DDL missing `SET LOCK_TIMEOUT`
-- `SMG015` (Warning, All): `DROP INDEX` without `ONLINE = ON` / `CONCURRENTLY`
-- `SMG016` (Warning, All): Unbatched `UPDATE` / `DELETE` backfill without `TOP` / batch limit
-- `SMG017` (Info, All): Unbounded `NVARCHAR(MAX)` / `VARCHAR(MAX)` column
-- `SMG018` (Warning, All): `SELECT *` in `CREATE VIEW` or `INSERT ... SELECT`
-- `SMG019` (Warning, All): Duplicate / redundant index on same table and columns
-- `SMG020` (Warning, All): `CREATE TABLE` missing `PRIMARY KEY`
+- `SMG001` (Error, All): Destructive `DROP TABLE` / `DropTable` — `Sch-M / ACCESS EXCLUSIVE (irreversible data loss)`
+- `SMG002` (Error, All): Destructive `DROP COLUMN` / `DropColumn` — `Sch-M / ACCESS EXCLUSIVE (breaks active app pods)`
+- `SMG003` (Error, All): `TRUNCATE TABLE` in migration — `Sch-M / ACCESS EXCLUSIVE (blocks all reads + writes)`
+- `SMG004` (Error, All): Non-nullable column added without default on existing table — `Sch-M / ACCESS EXCLUSIVE (fails on populated tables)`
+- `SMG005` (Warning, SQL Server): `CREATE INDEX` without `WITH (ONLINE = ON)` — `Shared (S) / Sch-M Lock (blocks concurrent writes)`
+- `SMG006` (Warning, All): `ALTER COLUMN` / `AlterColumn` lock & rebuild hazard — `Sch-M / ACCESS EXCLUSIVE (blocks reads + writes)`
+- `SMG007` (Warning, All): Foreign key added without matching index — `Full Table Scan Lock Escalation on Parent Delete/Update`
+- `SMG008` (Warning, All): In-place `RenameTable` / `RenameColumn` / `sp_rename` — `Sch-M & Rolling-Deploy Runtime Error`
+- `SMG009` (Warning, PostgreSQL): PostgreSQL `CREATE INDEX` without `CONCURRENTLY` — `SHARE Lock (blocks INSERT / UPDATE / DELETE)`
+- `SMG010` (Error, All): Unbounded `UPDATE` / `DELETE` without `WHERE` — `Exclusive (X) Table Lock Escalation & Log Exhaustion`
+- `SMG011` (Warning, SQL Server): `ADD CONSTRAINT` without `WITH NOCHECK` — `Sch-M Lock (blocks reads + writes during validation)`
+- `SMG012` (Warning, SQL Server): Dynamic SQL (`sp_executesql` / `EXEC(...)`) — `Unbounded / Opaque Runtime Lock Surface`
+- `SMG013` (Info, SQL Server): Multi-statement transactional T-SQL missing `SET XACT_ABORT ON` — `Orphaned Open Transaction Lock Leak`
+- `SMG014` (Info, SQL Server): Transactional DDL missing `SET LOCK_TIMEOUT` — `Sch-M Wait Queue convoy (blocks all queued SELECTs)`
+- `SMG015` (Warning, All): `DROP INDEX` without `ONLINE = ON` / `CONCURRENTLY` — `Sch-M / ACCESS EXCLUSIVE (blocks reads + writes)`
+- `SMG016` (Warning, All): Unbatched `UPDATE` / `DELETE` backfill without `TOP` / batch limit — `Row/Page -> Exclusive (X) Table Lock Escalation`
+- `SMG017` (Info, All): Unbounded `NVARCHAR(MAX)` / `VARCHAR(MAX)` column — `LOB Off-Row Allocation & Memory Grant Inflation`
+- `SMG018` (Warning, All): `SELECT *` in `CREATE VIEW` or `INSERT ... SELECT` — `Schema-Drift View Binding & Column-Order Corruption`
+- `SMG019` (Warning, All): Duplicate / redundant index on same table and columns — `Permanent Write-Amplification & Page-Lock Contention`
+- `SMG020` (Warning, All): `CREATE TABLE` missing `PRIMARY KEY` — `Heap Forwarded-Record Contention & Replication Block`
+- `SMG021` (Warning, All): Column length narrowing or numeric precision/width reduction — `Sch-M / ACCESS EXCLUSIVE (full table scan + truncation failure)`
+- `SMG022` (Warning, SQL Server): Clustered `PRIMARY KEY` or index on random `UNIQUEIDENTIFIER` without `NEWSEQUENTIALID()` — `B-Tree Page-Split Latch Contention & Write Amplification`
+- `SMG023` (Warning, PostgreSQL): PostgreSQL `SET NOT NULL` without pre-validated `CHECK (...) NOT VALID` constraint — `ACCESS EXCLUSIVE (blocks reads + writes during full table scan)`
+- `SMG024` (Error, SQL Server): `NOCHECK CONSTRAINT` or `DISABLE TRIGGER` left disabled or re-enabled without `WITH CHECK` — `Untrusted Constraint (is_not_trusted = 1) / Integrity Bypass`
+- `SMG025` (Warning, SQL Server): `NOT NULL` column added with non-deterministic row-rewriting default (`NEWID()`, `RAND()`) — `Sch-M Lock (physically rewrites every data page)`
+- `SMG026` (Warning, All): Destructive `DROP VIEW` / `DROP PROCEDURE` / `DROP FUNCTION` without replacement — `Sch-M / ACCESS EXCLUSIVE (breaks active callers in rolling deploys)`
+- `SMG027` (Warning, SQL Server): `ALTER INDEX ... REBUILD` without `WITH (ONLINE = ON)` — `Shared (S) / Sch-M Lock (blocks writes; clustered blocks reads)`
+- `SMG028` (Warning, PostgreSQL): PostgreSQL `VACUUM FULL` or `CLUSTER` inside migration — `ACCESS EXCLUSIVE (full table rewrite; blocks all reads + writes)`
+- `SMG029` (Warning, All): Foreign key with `ON DELETE CASCADE` added to existing table — `Cross-Table Exclusive (X) Lock Escalation & Cascade Deletion`
+- `SMG030` (Warning, PostgreSQL): PostgreSQL `REFRESH MATERIALIZED VIEW` or `REINDEX` without `CONCURRENTLY` — `ACCESS EXCLUSIVE (blocks all SELECT reads + writes)`
 
 ## Suppression Comments
 

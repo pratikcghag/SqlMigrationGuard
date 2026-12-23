@@ -17,7 +17,7 @@ if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
 
 if (args[0] is "-v" or "--version")
 {
-    Console.WriteLine("SqlMigrationGuard 4.1.0");
+    Console.WriteLine("SqlMigrationGuard 4.2.0");
     return 0;
 }
 
@@ -32,6 +32,8 @@ switch (command)
         {
             var m = rule.Metadata;
             Console.WriteLine($"{m.Id} [{m.DefaultSeverity}] ({rule.SupportedDialect}) {m.Title}");
+            if (!string.IsNullOrWhiteSpace(m.LockImpact))
+                Console.WriteLine($"  Lock Impact: {m.LockImpact}");
             Console.WriteLine($"  {m.Description}");
             Console.WriteLine($"  Remediation: {m.Remediation}");
             Console.WriteLine();
@@ -63,7 +65,7 @@ static int RunScan(string[] scanArgs, MigrationAnalyzer analyzer)
 {
     if (scanArgs.Length == 0)
     {
-        Console.Error.WriteLine("Error: Missing target path. Usage: sqlguard scan <path> [--diff-base <ref>] [--config <file>] [--baseline <file>] [--no-baseline] [--engine <edition>] [--dialect all|sqlserver|postgresql] [--format text|json|markdown|pr-comment|sarif|html] [--fail-on error|warning|none]");
+        Console.Error.WriteLine("Error: Missing target path. Usage: sqlguard scan <path> [--diff-base <ref>] [--config <file>] [--baseline <file>] [--no-baseline] [--engine <edition>] [--dialect all|sqlserver|postgresql] [--format text|json|markdown|pr-comment|sarif|html|azdo] [--fail-on error|warning|none]");
         return 2;
     }
 
@@ -285,6 +287,7 @@ static int RunInit(string[] initArgs)
     var dialect = "all";
     var engine = "azure-sql";
     var includeGithubAction = false;
+    var includeAzurePipelines = false;
     var force = false;
     var targetDir = Directory.GetCurrentDirectory();
 
@@ -300,6 +303,9 @@ static int RunInit(string[] initArgs)
                 break;
             case "--github-action":
                 includeGithubAction = true;
+                break;
+            case "--azure-pipelines" or "--azdo":
+                includeAzurePipelines = true;
                 break;
             case "--force":
                 force = true;
@@ -323,6 +329,7 @@ static int RunInit(string[] initArgs)
                 "SMG001": "error",
                 "SMG002": "error",
                 "SMG004": "error",
+                "SMG024": "error",
                 "SMG013": "info",
                 "SMG014": "info"
               }
@@ -391,6 +398,52 @@ static int RunInit(string[] initArgs)
         }
     }
 
+    if (includeAzurePipelines)
+    {
+        var azdoPath = Path.Combine(targetDir, "azure-pipelines.sqlguard.yml");
+        if (!File.Exists(azdoPath) || force)
+        {
+            Directory.CreateDirectory(targetDir);
+            var azdo = """
+                trigger: none
+
+                pr:
+                  branches:
+                    include:
+                      - main
+                  paths:
+                    include:
+                      - '**/*.sql'
+                      - '**/Migrations/**/*.cs'
+
+                pool:
+                  vmImage: 'ubuntu-latest'
+
+                steps:
+                  - checkout: self
+                    fetchDepth: 0
+
+                  - task: UseDotNet@2
+                    displayName: 'Setup .NET SDK'
+                    inputs:
+                      packageType: 'sdk'
+                      version: '10.0.x'
+
+                  - script: |
+                      dotnet tool update -g SqlMigrationGuard
+                      export PATH="$PATH:$HOME/.dotnet/tools"
+                      sqlguard scan . --diff-base origin/$(System.PullRequest.TargetBranchName) --format azdo --fail-on error
+                    displayName: 'Run SqlMigrationGuard Safety Gate'
+                """;
+            File.WriteAllText(azdoPath, azdo + Environment.NewLine);
+            Console.WriteLine($"Created {azdoPath}");
+        }
+        else
+        {
+            Console.WriteLine($"Skipped {azdoPath} (already exists; pass --force to overwrite)");
+        }
+    }
+
     return 0;
 }
 
@@ -431,14 +484,14 @@ static SqlGuardConfig BuildConfig(
 static void PrintHelp()
 {
     Console.WriteLine("""
-        SqlMigrationGuard 4.1.0: Roslyn + ScriptDom Migration Safety CLI, Baseline & Governance Engine, Planner & MCP Server
+        SqlMigrationGuard 4.2.0: Roslyn + ScriptDom Enterprise Migration Safety CLI, Lock-Impact & Baseline Engine, Planner & MCP Server
 
         Usage:
-          sqlguard scan <path> [options]       Scan EF Core (.cs) and SQL (.sql) migrations
+          sqlguard scan <path> [options]       Scan EF Core (.cs), SQL (.sql), and --idempotent deployment scripts
           sqlguard baseline <path> [options]   Snapshot existing historical findings into .sqlguard.baseline.json
           sqlguard plan <path> [options]       Generate zero-downtime Expand-Contract plans for detected hazards
-          sqlguard init [options]              Scaffold .sqlguard.json (and optional GitHub Actions SARIF workflow)
-          sqlguard rules                       List all 20 safety rules (SMG001-SMG020)
+          sqlguard init [options]              Scaffold .sqlguard.json (and optional GitHub Actions / Azure Pipelines workflows)
+          sqlguard rules                       List all 30 safety rules (SMG001-SMG030) with DB Lock-Impact metadata
           sqlguard mcp                         Start the JSON-RPC 2.0 stdio MCP server for AI coding agents
 
         Options for scan / plan:
@@ -448,7 +501,7 @@ static void PrintHelp()
           --no-baseline                        Ignore any discovered .sqlguard.baseline.json file
           -d, --dialect <dialect>              Filter rules by dialect: all, sqlserver, postgresql (default: all)
           -e, --engine <edition>               Target engine edition: azure-sql, sqlserver-standard, postgresql-16
-          -f, --format <fmt>                   Output format: text, json, markdown, pr-comment, sarif, html
+          -f, --format <fmt>                   Output format: text, json, markdown, pr-comment, sarif, html, azdo
           --fail-on <level>                    Exit code 1 threshold: error, warning, none (default: error)
           -o, --output <file>                  Write report to file instead of stdout
 
@@ -456,6 +509,7 @@ static void PrintHelp()
           -d, --dialect <dialect>              Default dialect in .sqlguard.json: all, sqlserver, postgresql
           -e, --engine <edition>               Default engineEdition in .sqlguard.json (default: azure-sql)
           --github-action                      Also generate .github/workflows/sqlguard.yml (PR diff + sticky PR comment + SARIF)
+          --azure-pipelines                    Also generate azure-pipelines.sqlguard.yml (PR diff + ##vso[task.logissue] annotations)
           --force                              Overwrite existing config/workflow files
         """);
 }

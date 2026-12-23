@@ -18,7 +18,8 @@ public sealed record RuleMetadata(
     Severity DefaultSeverity,
     string Title,
     string Description,
-    string Remediation);
+    string Remediation,
+    string LockImpact = "");
 
 public sealed record MigrationFinding(
     string RuleId,
@@ -29,7 +30,9 @@ public sealed record MigrationFinding(
     string Message,
     string Remediation,
     string CodeSnippet,
-    string? TargetTable = null);
+    string? TargetTable = null,
+    string LockImpact = "",
+    string? MigrationId = null);
 
 public sealed record AnalysisReport(
     IReadOnlyList<string> ScannedFiles,

@@ -50,7 +50,7 @@ public static class ExpandContractPlanner
             "SMG004" => new(finding.RuleId, finding.Title, finding.FilePath, finding.LineNumber,
                 "Add NOT NULL columns safely without failing on populated production tables.",
                 [
-                    new("1. Expand (Nullable)", "Add the column as nullable (or with an explicit DEFAULT constraint).", "ALTER TABLE dbo.Orders ADD TenantId UNIQUEIDENTIFIER NULL;"),
+                    new("1. Expand (Nullable)", "Add the column as nullable (or with an explicit constant DEFAULT constraint).", "ALTER TABLE dbo.Orders ADD TenantId UNIQUEIDENTIFIER NULL;"),
                     new("2. Backfill & Dual-Write", "Deploy app writing the column for new rows, then backfill existing rows in batches.", "WHILE 1 = 1 BEGIN UPDATE TOP (5000) dbo.Orders SET TenantId = ... WHERE TenantId IS NULL; IF @@ROWCOUNT = 0 BREAK; END"),
                     new("3. Contract (NOT NULL)", "Validate with WITH NOCHECK / CHECK CONSTRAINT or alter to NOT NULL.", "ALTER TABLE dbo.Orders ALTER COLUMN TenantId UNIQUEIDENTIFIER NOT NULL;")
                 ]),
@@ -61,12 +61,12 @@ public static class ExpandContractPlanner
                     new("1. Online Index Build", "Add WITH (ONLINE = ON) and SET LOCK_TIMEOUT to prevent write blocking.", "SET LOCK_TIMEOUT 5000;\nCREATE NONCLUSTERED INDEX IX_Orders_CustomerId ON dbo.Orders (CustomerId) WITH (ONLINE = ON);")
                 ]),
 
-            "SMG006" => new(finding.RuleId, finding.Title, finding.FilePath, finding.LineNumber,
-                "Avoid full-table Sch-M locks on type-narrowing or type-changing ALTER COLUMN.",
+            "SMG006" or "SMG021" => new(finding.RuleId, finding.Title, finding.FilePath, finding.LineNumber,
+                "Avoid full-table Sch-M locks and data-truncation failures on column type or length narrowing.",
                 [
-                    new("1. Expand (Shadow Column)", "Add a new nullable column with the target data type.", "ALTER TABLE dbo.Invoices ADD AmountDecimal DECIMAL(18,4) NULL;"),
-                    new("2. Dual-Write & Backfill", "Write to both columns in app code and backfill historical rows in batches.", "UPDATE TOP (5000) dbo.Invoices SET AmountDecimal = CAST(Amount AS DECIMAL(18,4)) WHERE AmountDecimal IS NULL;"),
-                    new("3. Cutover & Contract", "Switch reads to the new column, deploy, then drop the old column in a later release.", "-- Switch reads to AmountDecimal, then drop Amount in release vN+2")
+                    new("1. Pre-Check & Expand", "Verify max data length/precision in prod and add a nullable shadow column.", "SELECT MAX(LEN(Code)) FROM dbo.Orders;\nALTER TABLE dbo.Orders ADD CodeV2 NVARCHAR(50) NULL;"),
+                    new("2. Dual-Write & Batched Backfill", "Enforce the narrower limit in application validation and backfill in TOP (5000) batches.", "UPDATE TOP (5000) dbo.Orders SET CodeV2 = LEFT(Code, 50) WHERE CodeV2 IS NULL;"),
+                    new("3. Cutover & Contract", "Switch reads to the new column, deploy, then drop the old column in a later release.", "-- Switch reads to CodeV2, then drop Code in release vN+2")
                 ]),
 
             "SMG008" => new(finding.RuleId, finding.Title, finding.FilePath, finding.LineNumber,
@@ -88,6 +88,52 @@ public static class ExpandContractPlanner
                 [
                     new("1. Add WITH NOCHECK", "Add the constraint without scanning existing rows (brief metadata lock only).", "ALTER TABLE dbo.Orders WITH NOCHECK ADD CONSTRAINT FK_Orders_Customers FOREIGN KEY (CustomerId) REFERENCES dbo.Customers(Id);"),
                     new("2. Validate Separately", "Enable trusted validation in a follow-up step.", "ALTER TABLE dbo.Orders WITH CHECK CHECK CONSTRAINT FK_Orders_Customers;")
+                ]),
+
+            "SMG022" => new(finding.RuleId, finding.Title, finding.FilePath, finding.LineNumber,
+                "Eliminate random GUID B-tree page-split fragmentation on SQL Server clustered keys.",
+                [
+                    new("1. Sequential GUID or Nonclustered PK", "Use DEFAULT NEWSEQUENTIALID() (or .NET 9+ Guid.CreateVersion7()), or mark the GUID PK NONCLUSTERED.", "CREATE TABLE dbo.Orders (\n    Id UNIQUEIDENTIFIER NOT NULL DEFAULT NEWSEQUENTIALID(),\n    CONSTRAINT PK_Orders PRIMARY KEY CLUSTERED (Id)\n);")
+                ]),
+
+            "SMG023" => new(finding.RuleId, finding.Title, finding.FilePath, finding.LineNumber,
+                "Enforce PostgreSQL NOT NULL without an ACCESS EXCLUSIVE full-table scan.",
+                [
+                    new("1. Add NOT VALID Check Constraint", "Register the NOT NULL check for new/updated rows with a brief metadata lock.", "ALTER TABLE orders ADD CONSTRAINT ck_orders_tenant_nn CHECK (tenant_id IS NOT NULL) NOT VALID;"),
+                    new("2. Validate Concurrently", "Scan existing rows under SHARE UPDATE EXCLUSIVE (does not block reads or writes).", "ALTER TABLE orders VALIDATE CONSTRAINT ck_orders_tenant_nn;"),
+                    new("3. Promote to NOT NULL & Cleanup", "PostgreSQL skips the full-table scan because the validated CHECK constraint proves non-nullability.", "ALTER TABLE orders ALTER COLUMN tenant_id SET NOT NULL;\nALTER TABLE orders DROP CONSTRAINT ck_orders_tenant_nn;")
+                ]),
+
+            "SMG024" => new(finding.RuleId, finding.Title, finding.FilePath, finding.LineNumber,
+                "Restore trusted constraint enforcement and active triggers before finishing the migration.",
+                [
+                    new("1. Re-Enable with WITH CHECK", "Use WITH CHECK CHECK CONSTRAINT so SQL Server marks is_not_trusted = 0 for the query optimizer.", "ALTER TABLE dbo.Orders WITH CHECK CHECK CONSTRAINT ALL;\nENABLE TRIGGER ALL ON dbo.Orders;")
+                ]),
+
+            "SMG025" => new(finding.RuleId, finding.Title, finding.FilePath, finding.LineNumber,
+                "Avoid full-table page rewrites when adding non-deterministic defaults like NEWID().",
+                [
+                    new("1. Add Nullable + Default", "Add the column as NULL with DEFAULT NEWID() (instant metadata-only operation for future inserts).", "ALTER TABLE dbo.Orders ADD PublicId UNIQUEIDENTIFIER NULL CONSTRAINT DF_Orders_PublicId DEFAULT NEWID();"),
+                    new("2. Batched Backfill", "Populate historical rows in small TOP (5000) chunks without lock escalation.", "WHILE 1 = 1 BEGIN UPDATE TOP (5000) dbo.Orders SET PublicId = NEWID() WHERE PublicId IS NULL; IF @@ROWCOUNT = 0 BREAK; END"),
+                    new("3. Contract (NOT NULL)", "Enforce NOT NULL once zero NULL rows remain.", "ALTER TABLE dbo.Orders ALTER COLUMN PublicId UNIQUEIDENTIFIER NOT NULL;")
+                ]),
+
+            "SMG026" => new(finding.RuleId, finding.Title, finding.FilePath, finding.LineNumber,
+                "Update or retire views, procedures, and functions without breaking live application pods.",
+                [
+                    new("1. Update In-Place or Decouple Callers", "Use CREATE OR ALTER / CREATE OR REPLACE for modifications, or remove app callers one release before dropping.", "CREATE OR ALTER VIEW dbo.v_ActiveOrders AS\nSELECT Id, CustomerId, Status FROM dbo.Orders WHERE IsActive = 1;")
+                ]),
+
+            "SMG027" => new(finding.RuleId, finding.Title, finding.FilePath, finding.LineNumber,
+                "Rebuild or defragment SQL Server indexes without blocking production reads and writes.",
+                [
+                    new("1. Online Rebuild or Reorganize", "Use WITH (ONLINE = ON) on Azure SQL / Enterprise, or ALTER INDEX ... REORGANIZE on Standard Edition.", "SET LOCK_TIMEOUT 5000;\nALTER INDEX IX_Orders_CustomerId ON dbo.Orders REBUILD WITH (ONLINE = ON);")
+                ]),
+
+            "SMG030" => new(finding.RuleId, finding.Title, finding.FilePath, finding.LineNumber,
+                "Refresh PostgreSQL materialized views and rebuild indexes without blocking SELECT traffic.",
+                [
+                    new("1. Concurrent Refresh / Reindex", "Add CONCURRENTLY (ensure materialized views have a UNIQUE index first).", "REFRESH MATERIALIZED VIEW CONCURRENTLY mv_daily_revenue;\nREINDEX INDEX CONCURRENTLY ix_orders_customer_id;")
                 ]),
 
             _ => new(finding.RuleId, finding.Title, finding.FilePath, finding.LineNumber,

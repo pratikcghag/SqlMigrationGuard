@@ -6,8 +6,8 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace SqlMigrationGuard.Core.Parsing;
 
 /// <summary>
-/// Recognises AlterColumn calls that only touch metadata, so table size does not matter.
-/// Every doubt counts as slow: hiding a table rebuild is worse than one warning too many.
+/// Recognises AlterColumn calls that only touch metadata, so table size does not matter,
+/// and identifies deterministic column-narrowing changes (maxLength, precision/scale, or integer width reductions).
 /// </summary>
 internal static class EfCoreColumnChange
 {
@@ -43,6 +43,86 @@ internal static class EfCoreColumnChange
             found = sign;
         }
         return found;
+    }
+
+    public static bool TryDescribeNarrowing(InvocationExpressionSyntax alterColumn, out string detail)
+    {
+        detail = string.Empty;
+
+        string? type = null, oldType = null, colName = null;
+        int? maxLength = null, oldMaxLength = null;
+        int? precision = null, oldPrecision = null;
+        int? scale = null, oldScale = null;
+        string? oldClrType = null;
+
+        var args = alterColumn.ArgumentList.Arguments;
+        for (var i = 0; i < args.Count; i++)
+        {
+            var argument = args[i];
+            var name = argument.NameColon?.Name.Identifier.ValueText;
+            var value = argument.Expression;
+
+            if (name == "name" || (name is null && i == 0))
+                colName = Text(value);
+
+            switch (name)
+            {
+                case "type": type = Text(value); break;
+                case "oldType": oldType = Text(value); break;
+                case "maxLength": maxLength = IntValue(value); break;
+                case "oldMaxLength": oldMaxLength = IntValue(value); break;
+                case "precision": precision = IntValue(value); break;
+                case "oldPrecision": oldPrecision = IntValue(value); break;
+                case "scale": scale = IntValue(value); break;
+                case "oldScale": oldScale = IntValue(value); break;
+                case "oldClrType" when value is TypeOfExpressionSyntax typeOfExpr:
+                    oldClrType = typeOfExpr.Type.ToString();
+                    break;
+            }
+        }
+
+        var targetLabel = string.IsNullOrEmpty(colName) ? "column" : $"column '{colName}'";
+
+        if (maxLength.HasValue && oldMaxLength.HasValue && maxLength.Value < oldMaxLength.Value)
+        {
+            detail = $"AlterColumn narrows {targetLabel} maxLength from {oldMaxLength.Value} to {maxLength.Value}, risking silent truncation or deployment failure.";
+            return true;
+        }
+
+        if (precision.HasValue && oldPrecision.HasValue)
+        {
+            var newSc = scale ?? 0;
+            var oldSc = oldScale ?? 0;
+            if (precision.Value < oldPrecision.Value || newSc < oldSc || (precision.Value - newSc) < (oldPrecision.Value - oldSc))
+            {
+                detail = $"AlterColumn reduces {targetLabel} numeric precision/scale from ({oldPrecision.Value},{oldSc}) to ({precision.Value},{newSc}).";
+                return true;
+            }
+        }
+
+        var newSpec = ColumnTypeSpec.TryParse(type);
+        var oldSpec = ColumnTypeSpec.TryParse(oldType);
+        if (newSpec is not null && oldSpec is not null && newSpec.IsNarrowingFrom(oldSpec))
+        {
+            detail = $"AlterColumn narrows {targetLabel} from '{oldSpec.DisplayName}' to '{newSpec.DisplayName}', risking data truncation and full-table scan.";
+            return true;
+        }
+
+        if (maxLength.HasValue && oldSpec is { Category: "string", MaxLength: int.MaxValue } && newSpec is null)
+        {
+            detail = $"AlterColumn narrows {targetLabel} from unbounded '{oldSpec.DisplayName}' to maxLength {maxLength.Value}.";
+            return true;
+        }
+
+        var newClrWidth = ClrNumericByteWidth(ExtractGenericTypeArg(alterColumn));
+        var oldClrWidth = ClrNumericByteWidth(oldClrType);
+        if (newClrWidth.HasValue && oldClrWidth.HasValue && newClrWidth.Value < oldClrWidth.Value)
+        {
+            detail = $"AlterColumn narrows {targetLabel} CLR type from '{oldClrType}' to '{ExtractGenericTypeArg(alterColumn)}', risking arithmetic overflow.";
+            return true;
+        }
+
+        return false;
     }
 
     public static bool IsMetadataOnly(InvocationExpressionSyntax alterColumn, Database database)
@@ -136,4 +216,26 @@ internal static class EfCoreColumnChange
 
     private static string? Text(ExpressionSyntax value) =>
         value is LiteralExpressionSyntax literal && literal.IsKind(SyntaxKind.StringLiteralExpression) ? literal.Token.ValueText : null;
+
+    private static int? IntValue(ExpressionSyntax value) =>
+        value is LiteralExpressionSyntax literal
+        && literal.IsKind(SyntaxKind.NumericLiteralExpression)
+        && int.TryParse(literal.Token.ValueText, out var num)
+            ? num
+            : null;
+
+    private static string? ExtractGenericTypeArg(InvocationExpressionSyntax invocation) =>
+        invocation.Expression is MemberAccessExpressionSyntax { Name: GenericNameSyntax { TypeArgumentList.Arguments.Count: 1 } generic }
+            ? generic.TypeArgumentList.Arguments[0].ToString()
+            : null;
+
+    private static int? ClrNumericByteWidth(string? clrType) =>
+        clrType?.TrimEnd('?') switch
+        {
+            "long" or "Int64" or "System.Int64" => 8,
+            "int" or "Int32" or "System.Int32" => 4,
+            "short" or "Int16" or "System.Int16" => 2,
+            "byte" or "Byte" or "System.Byte" or "sbyte" or "SByte" or "System.SByte" => 1,
+            _ => null
+        };
 }

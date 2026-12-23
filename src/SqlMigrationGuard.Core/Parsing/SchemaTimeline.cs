@@ -2,8 +2,8 @@ namespace SqlMigrationGuard.Core.Parsing;
 
 /// <summary>
 /// Tracks evolving schema state chronologically across multiple migration files in a repository
-/// (tables, indexes, and index column signatures, including eviction when tables or indexes are dropped)
-/// to eliminate cross-file false positives and detect duplicate/redundant indexes across migrations.
+/// (tables, column types, indexes, and index column signatures, including eviction when tables or indexes are dropped)
+/// to eliminate cross-file false positives and detect duplicate indexes or column-narrowing hazards across migrations.
 /// </summary>
 public sealed class SchemaTimeline
 {
@@ -11,6 +11,9 @@ public sealed class SchemaTimeline
     public HashSet<string> IndexedColumns { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> IndexSignatures { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> IndexNameToSignature { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, ColumnTypeSpec> ColumnTypes { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> NonSequentialGuidColumns { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> ValidatedNotNullColumns { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public bool IsColumnIndexed(string? tableName, string? columnName)
     {
@@ -20,6 +23,27 @@ public sealed class SchemaTimeline
         if (!string.IsNullOrEmpty(tbl) && IndexedColumns.Contains($"{tbl}.{col}"))
             return true;
         return IndexedColumns.Contains(col);
+    }
+
+    public ColumnTypeSpec? FindColumnType(string? tableName, string? columnName)
+    {
+        var key = ParsedMigration.BuildColumnKey(tableName, columnName);
+        return !string.IsNullOrEmpty(key) && ColumnTypes.TryGetValue(key, out var spec) ? spec : null;
+    }
+
+    public bool IsNonSequentialGuidColumn(string? tableName, string? columnName)
+    {
+        var key = ParsedMigration.BuildColumnKey(tableName, columnName);
+        return !string.IsNullOrEmpty(key) && NonSequentialGuidColumns.Contains(key);
+    }
+
+    public bool IsNotNullPreValidated(string? tableName, string? columnName)
+    {
+        var tbl = ParsedMigration.NormalizeIdentifier(tableName);
+        var col = ParsedMigration.NormalizeIdentifier(columnName);
+        if (string.IsNullOrEmpty(tbl)) return false;
+        return ValidatedNotNullColumns.Contains(tbl + ".*")
+            || (!string.IsNullOrEmpty(col) && ValidatedNotNullColumns.Contains(tbl + "." + col));
     }
 
     public string? FindDuplicateIndexSource(string? tableName, IReadOnlyList<string> columns)
@@ -42,7 +66,7 @@ public sealed class SchemaTimeline
         foreach (var tbl in parsed.CreatedTables)
             KnownTables.Add(tbl);
 
-        // Evict dropped tables and their associated indexes from timeline state.
+        // Evict dropped tables and their associated indexes/columns from timeline state.
         foreach (var dropTbl in parsed.DropTables)
         {
             var normTbl = ParsedMigration.NormalizeIdentifier(dropTbl.TableName);
@@ -50,6 +74,14 @@ public sealed class SchemaTimeline
 
             KnownTables.Remove(normTbl);
             IndexedColumns.RemoveWhere(k => k.StartsWith($"{normTbl}.", StringComparison.OrdinalIgnoreCase));
+            NonSequentialGuidColumns.RemoveWhere(k => k.StartsWith($"{normTbl}.", StringComparison.OrdinalIgnoreCase));
+            ValidatedNotNullColumns.RemoveWhere(k => k.StartsWith($"{normTbl}.", StringComparison.OrdinalIgnoreCase));
+
+            var droppedCols = ColumnTypes.Keys
+                .Where(k => k.StartsWith($"{normTbl}.", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            foreach (var c in droppedCols)
+                ColumnTypes.Remove(c);
 
             var droppedSigs = IndexSignatures.Keys
                 .Where(k => k.StartsWith($"{normTbl}(", StringComparison.OrdinalIgnoreCase))
@@ -63,6 +95,17 @@ public sealed class SchemaTimeline
                 .ToList();
             foreach (var n in droppedNames)
                 IndexNameToSignature.Remove(n);
+        }
+
+        foreach (var dropCol in parsed.DropColumns)
+        {
+            var key = ParsedMigration.BuildColumnKey(dropCol.TableName, dropCol.ColumnName);
+            if (!string.IsNullOrEmpty(key))
+            {
+                ColumnTypes.Remove(key);
+                NonSequentialGuidColumns.Remove(key);
+                ValidatedNotNullColumns.Remove(key);
+            }
         }
 
         // Evict explicitly dropped indexes so re-creating an index in a later migration does not trigger false SMG019.
@@ -81,6 +124,25 @@ public sealed class SchemaTimeline
                 IndexSignatures.Remove(sig);
             }
         }
+
+        foreach (var ct in parsed.DeclaredColumnTypes)
+            ColumnTypes[ct.Key] = ct.Value;
+
+        foreach (var alt in parsed.AlterColumns)
+        {
+            if (alt.NewTypeSpec is not null)
+            {
+                var key = ParsedMigration.BuildColumnKey(alt.TableName, alt.ColumnName);
+                if (!string.IsNullOrEmpty(key))
+                    ColumnTypes[key] = alt.NewTypeSpec;
+            }
+        }
+
+        foreach (var ng in parsed.NonSequentialGuidColumns)
+            NonSequentialGuidColumns.Add(ng);
+
+        foreach (var vn in parsed.ValidatedNotNullColumns)
+            ValidatedNotNullColumns.Add(vn);
 
         foreach (var idx in parsed.IndexedColumns)
             IndexedColumns.Add(idx);

@@ -238,7 +238,7 @@ public sealed class V40EnterpriseAndAnalyzerTests
         var server = new McpStdioServer(new MigrationAnalyzer());
 
         var init = server.HandleJsonRpcMessage("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}""")!;
-        Assert.Contains("4.1.0", init);
+        Assert.Contains("4.2.0", init);
 
         var resp = server.HandleJsonRpcMessage("""
             {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"analyze_migration_snippet","arguments":{"kind":"sql","code":"ALTER TABLE dbo.Orders ALTER COLUMN Total DECIMAL(18,4) NOT NULL;","protectedTables":["Orders"]}}}

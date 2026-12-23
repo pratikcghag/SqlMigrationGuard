@@ -22,11 +22,15 @@ jobs:
       - name: Run xUnit Test Suite
         run: dotnet test --configuration Release --no-build --verbosity normal
 
-      - name: Pack NuGet Global Tool
-        run: dotnet pack src/SqlMigrationGuard.Cli/SqlMigrationGuard.Cli.csproj --configuration Release --no-build -o ./artifacts
+      - name: Pack NuGet Global Tool, Core SDK & Roslyn Analyzer
+        run: |
+          dotnet pack src/SqlMigrationGuard.Cli/SqlMigrationGuard.Cli.csproj --configuration Release --no-build -o ./artifacts
+          dotnet pack src/SqlMigrationGuard.Core/SqlMigrationGuard.Core.csproj --configuration Release --no-build -o ./artifacts
+          dotnet pack src/SqlMigrationGuard.Analyzers/SqlMigrationGuard.Analyzers.csproj --configuration Release --no-build -o ./artifacts
 
-      - name: Smoke Test CLI (SARIF & Markdown output on samples)
+      - name: Smoke Test CLI (Markdown, Azure DevOps & SARIF output on samples)
         run: |
           dotnet run --project src/SqlMigrationGuard.Cli --framework net10.0 --configuration Release --no-build -- scan samples --format markdown --fail-on none
+          dotnet run --project src/SqlMigrationGuard.Cli --framework net10.0 --configuration Release --no-build -- scan samples --format azdo --fail-on none
           dotnet run --project src/SqlMigrationGuard.Cli --framework net10.0 --configuration Release --no-build -- scan samples --format sarif --fail-on none > report.sarif
           test -s report.sarif

@@ -86,12 +86,12 @@ public sealed class V30TimelineAndHtmlTests
 
         var html = ReportFormatter.Format(report, "html");
         Assert.Contains("<!DOCTYPE html>", html);
-        Assert.Contains("SqlMigrationGuard v4.1.0 Report", html);
+        Assert.Contains("SqlMigrationGuard v4.2.0 Report", html);
         Assert.Contains("Zero-Downtime Expand-Contract Plan", html);
         Assert.Contains("SMG004", html);
 
         var sarif = ReportFormatter.Format(report, "sarif");
         Assert.Contains("https://pratikcghag.github.io/SqlMigrationGuard/#SMG004", sarif);
-        Assert.Contains("\"version\": \"4.1.0\"", sarif);
+        Assert.Contains("\"version\": \"4.2.0\"", sarif);
     }
 }

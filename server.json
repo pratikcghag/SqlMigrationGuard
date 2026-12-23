@@ -3,7 +3,7 @@
   "name": "io.github.pratikcghag/sqlmigrationguard",
   "title": "SqlMigrationGuard",
   "description": "Roslyn + ScriptDom AST migration analyzer & Expand-Contract planner for SQL & EF Core.",
-  "version": "4.1.0",
+  "version": "4.2.0",
   "repository": {
     "url": "https://github.com/pratikcghag/SqlMigrationGuard",
     "source": "github"
@@ -13,7 +13,7 @@
     {
       "registryType": "nuget",
       "identifier": "SqlMigrationGuard",
-      "version": "4.1.0",
+      "version": "4.2.0",
       "transport": {
         "type": "stdio"
       },

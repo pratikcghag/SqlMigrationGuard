@@ -10,10 +10,10 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>sqlguard</ToolCommandName>
     <PackageId>SqlMigrationGuard</PackageId>
-    <Version>4.1.0</Version>
+    <Version>4.2.0</Version>
     <Authors>Pratik C. Ghag</Authors>
-    <Description>Roslyn + Microsoft ScriptDom AST migration analyzer, brownfield baselining, engine-edition &amp; protected-table governance, Expand-Contract zero-downtime planner, SARIF CI gate, and MCP server for SQL Server, PostgreSQL &amp; EF Core.</Description>
-    <PackageTags>efcore;sqlserver;postgresql;migrations;roslyn;scriptdom;static-analysis;sarif;mcp;dotnet-tool;devops</PackageTags>
+    <Description>Enterprise Roslyn + Microsoft ScriptDom AST migration safety CLI (30 rules with DB Lock-Impact metadata), EF Core --idempotent script tracking, brownfield baselining, engine-edition &amp; protected-table governance, Expand-Contract planner, GitHub SARIF + Azure DevOps gate, and MCP server.</Description>
+    <PackageTags>efcore;sqlserver;postgresql;migrations;roslyn;scriptdom;static-analysis;sarif;azure-devops;mcp;dotnet-tool</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/pratikcghag/SqlMigrationGuard</PackageProjectUrl>
     <RepositoryUrl>https://github.com/pratikcghag/SqlMigrationGuard</RepositoryUrl>

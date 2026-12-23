@@ -170,6 +170,14 @@ public sealed class MigrationAnalyzer
                 Remediation = "SQL Server Standard Edition rejects WITH (ONLINE = ON); run during a low-traffic maintenance window with SET LOCK_TIMEOUT 5000."
             };
         }
+        else if (current.RuleId == "SMG027" && config.IsSqlServerStandardEdition)
+        {
+            current = current with
+            {
+                Message = "ALTER INDEX REBUILD acquires table locks during rebuild (SQL Server Standard Edition does not support ONLINE = ON).",
+                Remediation = "SQL Server Standard Edition rejects WITH (ONLINE = ON); use ALTER INDEX ... REORGANIZE (always online) or schedule during a maintenance window."
+            };
+        }
 
         // Protected-table governance: escalate Warning/Info hazards on high-traffic core tables to Error
         if (current.Severity < Severity.Error && config.IsProtectedTable(current.TargetTable))

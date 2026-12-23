@@ -12,7 +12,8 @@ public sealed class SqlGuardSuppressionCodeFixProvider : CodeFixProvider
 {
     public override ImmutableArray<string> FixableDiagnosticIds { get; } = ImmutableArray.Create(
         "SMG001", "SMG002", "SMG003", "SMG004", "SMG005", "SMG006", "SMG007", "SMG008",
-        "SMG010", "SMG012", "SMG015", "SMG017", "SMG018", "SMG019", "SMG020");
+        "SMG010", "SMG012", "SMG015", "SMG017", "SMG018", "SMG019", "SMG020",
+        "SMG021", "SMG022", "SMG024", "SMG025", "SMG026", "SMG027", "SMG029");
 
     public override FixAllProvider GetFixAllProvider() => WellKnownFixAllProviders.BatchFixer;
 

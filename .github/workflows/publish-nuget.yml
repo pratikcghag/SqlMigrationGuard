@@ -27,9 +27,10 @@ jobs:
           dotnet build --configuration Release
           dotnet test --configuration Release --no-build
 
-      - name: Pack NuGet Global Tool & Roslyn Analyzer
+      - name: Pack NuGet Global Tool, Core Library & Roslyn Analyzer
         run: |
           dotnet pack src/SqlMigrationGuard.Cli/SqlMigrationGuard.Cli.csproj --configuration Release --no-build -o ./nupkgs/tool
+          dotnet pack src/SqlMigrationGuard.Core/SqlMigrationGuard.Core.csproj --configuration Release --no-build -o ./nupkgs/core
           dotnet pack src/SqlMigrationGuard.Analyzers/SqlMigrationGuard.Analyzers.csproj --configuration Release --no-build -o ./nupkgs/analyzers
 
       - name: NuGet Login (OIDC)
@@ -45,9 +46,16 @@ jobs:
             --source https://api.nuget.org/v3/index.json \
             --skip-duplicate
 
-      - name: Push SqlMigrationGuard.Analyzers to NuGet.org (when OIDC glob includes SqlMigrationGuard*)
+      - name: Push SqlMigrationGuard.Core Library to NuGet.org
+        run: |
+          dotnet nuget push ./nupkgs/core/*.nupkg \
+            --api-key "${{ steps.login.outputs.NUGET_API_KEY }}" \
+            --source https://api.nuget.org/v3/index.json \
+            --skip-duplicate
+
+      - name: Push SqlMigrationGuard.Analyzers to NuGet.org
         run: |
           dotnet nuget push ./nupkgs/analyzers/*.nupkg \
             --api-key "${{ steps.login.outputs.NUGET_API_KEY }}" \
             --source https://api.nuget.org/v3/index.json \
-            --skip-duplicate || echo "::notice::SqlMigrationGuard.Analyzers skipped by OIDC scope (set NuGet Trusted Publishing glob to SqlMigrationGuard* to publish both packages)."
+            --skip-duplicate

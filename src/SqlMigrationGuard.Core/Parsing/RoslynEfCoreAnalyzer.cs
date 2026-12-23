@@ -7,7 +7,7 @@ namespace SqlMigrationGuard.Core.Parsing;
 /// <summary>
 /// Parses EF Core C# migrations using Roslyn's CSharpSyntaxTree.
 /// Walks only Up(MigrationBuilder) invocations (ignoring Down() and comments),
-/// tracks stateful schema context (tables &amp; indexes created in the same migration),
+/// tracks stateful schema context (tables, column types, and indexes created in the same migration),
 /// resolves C# 11 raw string literals, interpolated constants, and local/field const strings,
 /// and extracts raw SQL strings from migrationBuilder.Sql(...) into TSqlAstAnalyzer.
 /// </summary>
@@ -48,13 +48,28 @@ public static class RoslynEfCoreAnalyzer
                     var tableName = GetStringArg(args, "name", 0, constants);
                     parsed.RecordCreatedTable(tableName, line);
                     parsed.RecordDdl(line);
+
+                    InspectCreateTableColumns(invocation, tableName, database, constants, parsed);
+
                     var constraintsArg = GetArgument(args, "constraints", -1);
                     var keys = constraintsArg?.Expression.DescendantNodes()
                         .OfType<InvocationExpressionSyntax>()
                         .Where(inv => GetMethodName(inv) is "PrimaryKey" or "UniqueConstraint")
                         .ToList() ?? [];
                     foreach (var key in keys)
-                        parsed.RecordKey(tableName, GetKeyColumns(key));
+                    {
+                        var keyCols = GetKeyColumns(key).ToList();
+                        parsed.RecordKey(tableName, keyCols);
+                        if (GetMethodName(key) == "PrimaryKey"
+                            && !IsExplicitlyNonClustered(key)
+                            && keyCols.Count > 0
+                            && !string.IsNullOrEmpty(keyCols[0])
+                            && parsed.IsNonSequentialGuidColumn(tableName, keyCols[0]))
+                        {
+                            var pkLine = key.GetLocation().GetMappedLineSpan().StartLinePosition.Line + 1;
+                            parsed.ClusteredGuidKeys.Add(new ClusteredGuidKeyOp(tableName ?? string.Empty, keyCols[0]!, "PRIMARY KEY", pkLine));
+                        }
+                    }
                     var hasPk = keys.Any(inv => GetMethodName(inv) == "PrimaryKey");
                     parsed.CreateTables.Add(new CreateTableOp(tableName ?? string.Empty, hasPk, line));
                     break;
@@ -91,8 +106,9 @@ public static class RoslynEfCoreAnalyzer
                     var colName = GetStringArg(args, "name", 0, constants) ?? string.Empty;
                     var tableName = GetStringArg(args, "table", 1, constants) ?? string.Empty;
                     var isNotNull = IsBoolArgFalse(args, "nullable");
+                    var defaultSql = GetStringArg(args, "defaultValueSql", -1, constants);
                     var hasDefault = HasNamedArg(args, "defaultValue")
-                        || HasNamedArg(args, "defaultValueSql")
+                        || defaultSql is not null
                         || HasNamedArg(args, "computedColumnSql")
                         || IsGeneratedByDatabase(invocation);
                     var typeArg = GetStringArg(args, "type", -1, constants);
@@ -100,7 +116,15 @@ public static class RoslynEfCoreAnalyzer
                         && (typeArg.Equals("nvarchar(max)", StringComparison.OrdinalIgnoreCase)
                             || typeArg.Equals("varchar(max)", StringComparison.OrdinalIgnoreCase));
 
-                    parsed.AddColumns.Add(new AddColumnOp(tableName, colName, isNotNull, hasDefault, isUnboundedMax, line));
+                    var typeSpec = ColumnTypeSpec.TryParse(typeArg);
+                    parsed.RecordColumnType(tableName, colName, typeSpec);
+
+                    if (IsSqlServerGuidColumn(invocation, typeArg, database) && !ContainsNewSequentialId(defaultSql))
+                        parsed.RecordNonSequentialGuidColumn(tableName, colName);
+
+                    var volatileDefault = isNotNull ? ExtractVolatileDefaultSql(defaultSql) : null;
+
+                    parsed.AddColumns.Add(new AddColumnOp(tableName, colName, isNotNull, hasDefault, isUnboundedMax, line, VolatileDefaultFunction: volatileDefault, TypeSpec: typeSpec));
                     parsed.RecordDdl(line);
                     break;
                 }
@@ -109,8 +133,19 @@ public static class RoslynEfCoreAnalyzer
                 {
                     var colName = GetStringArg(args, "name", 0, constants);
                     var tableName = GetStringArg(args, "table", 1, constants);
-                    if (!EfCoreColumnChange.IsMetadataOnly(invocation, database))
-                        parsed.AlterColumns.Add(new AlterColumnOp(tableName, colName, line));
+                    var typeArg = GetStringArg(args, "type", -1, constants);
+                    var newSpec = ColumnTypeSpec.TryParse(typeArg);
+                    var hasNarrowing = EfCoreColumnChange.TryDescribeNarrowing(invocation, out var narrowingDetail);
+
+                    if (!EfCoreColumnChange.IsMetadataOnly(invocation, database) || hasNarrowing)
+                    {
+                        parsed.AlterColumns.Add(new AlterColumnOp(
+                            tableName,
+                            colName,
+                            line,
+                            NewTypeSpec: newSpec,
+                            ExplicitNarrowingDetail: hasNarrowing ? narrowingDetail : null));
+                    }
                     parsed.RecordDdl(line);
                     break;
                 }
@@ -123,6 +158,12 @@ public static class RoslynEfCoreAnalyzer
                     foreach (var c in cols)
                         parsed.RecordIndexedColumn(tableName, c);
 
+                    if (IsExplicitlyClustered(invocation) && cols.Count > 0 && parsed.IsNonSequentialGuidColumn(tableName, cols[0]))
+                    {
+                        var idxLabel = string.IsNullOrEmpty(indexName) ? "CLUSTERED INDEX" : $"CLUSTERED INDEX '{indexName}'";
+                        parsed.ClusteredGuidKeys.Add(new ClusteredGuidKeyOp(tableName ?? string.Empty, cols[0], idxLabel, line));
+                    }
+
                     parsed.CreateIndexes.Add(new CreateIndexOp(indexName, tableName, cols, HasOnlineOn: false, HasConcurrently: false, IsTSqlSyntax: false, line));
                     parsed.RecordDdl(line);
                     break;
@@ -132,12 +173,22 @@ public static class RoslynEfCoreAnalyzer
                 {
                     var tableName = GetStringArg(args, "table", 1, constants);
                     var cols = GetStringOrStringArrayArg(args, "column", "columns", constants);
-                    parsed.AddForeignKeys.Add(new AddForeignKeyOp(tableName, cols, line));
+                    var hasCascade = IsCascadeReferentialAction(GetArgument(args, "onDelete", -1));
+                    parsed.AddForeignKeys.Add(new AddForeignKeyOp(tableName, cols, line, HasCascadeDelete: hasCascade));
                     parsed.RecordDdl(line);
                     break;
                 }
 
                 case "AddPrimaryKey":
+                {
+                    var tableName = GetStringArg(args, "table", 1, constants);
+                    var cols = GetStringOrStringArrayArg(args, "column", "columns", constants);
+                    parsed.RecordKey(tableName, cols);
+                    if (!IsExplicitlyNonClustered(invocation) && cols.Count > 0 && parsed.IsNonSequentialGuidColumn(tableName, cols[0]))
+                        parsed.ClusteredGuidKeys.Add(new ClusteredGuidKeyOp(tableName ?? string.Empty, cols[0], "PRIMARY KEY", line));
+                    break;
+                }
+
                 case "AddUniqueConstraint":
                     parsed.RecordKey(GetStringArg(args, "table", 1, constants), GetStringOrStringArrayArg(args, "column", "columns", constants));
                     break;
@@ -167,6 +218,113 @@ public static class RoslynEfCoreAnalyzer
         }
 
         return parsed;
+    }
+
+    private static void InspectCreateTableColumns(
+        InvocationExpressionSyntax createTable,
+        string? tableName,
+        EfCoreColumnChange.Database database,
+        IReadOnlyDictionary<string, string> constants,
+        ParsedMigration parsed)
+    {
+        var colsArg = GetArgument(createTable.ArgumentList.Arguments, "columns", 1);
+        if (colsArg is null) return;
+
+        foreach (var prop in colsArg.Expression.DescendantNodes().OfType<AnonymousObjectMemberDeclaratorSyntax>())
+        {
+            if (prop.Expression is not InvocationExpressionSyntax colCall || GetMethodName(colCall) != "Column")
+                continue;
+
+            var colArgs = colCall.ArgumentList.Arguments;
+            var explicitName = GetStringArg(colArgs, "name", -1, constants);
+            var colName = explicitName
+                ?? prop.NameEquals?.Name.Identifier.ValueText
+                ?? string.Empty;
+            if (string.IsNullOrEmpty(colName)) continue;
+
+            var typeArg = GetStringArg(colArgs, "type", -1, constants);
+            parsed.RecordColumnType(tableName, colName, ColumnTypeSpec.TryParse(typeArg));
+
+            var defaultSql = GetStringArg(colArgs, "defaultValueSql", -1, constants);
+            if (IsSqlServerGuidColumn(colCall, typeArg, database) && !ContainsNewSequentialId(defaultSql))
+                parsed.RecordNonSequentialGuidColumn(tableName, colName);
+        }
+    }
+
+    private static bool IsSqlServerGuidColumn(
+        InvocationExpressionSyntax columnCall,
+        string? typeArg,
+        EfCoreColumnChange.Database database)
+    {
+        if (typeArg is not null && typeArg.Equals("uniqueidentifier", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (database != EfCoreColumnChange.Database.SqlServer)
+            return false;
+
+        if (columnCall.Expression is MemberAccessExpressionSyntax { Name: GenericNameSyntax { TypeArgumentList.Arguments.Count: 1 } generic })
+        {
+            var clr = generic.TypeArgumentList.Arguments[0].ToString().TrimEnd('?');
+            return clr is "Guid" or "System.Guid";
+        }
+        return false;
+    }
+
+    private static bool ContainsNewSequentialId(string? defaultSql) =>
+        defaultSql is not null && defaultSql.Contains("NEWSEQUENTIALID", StringComparison.OrdinalIgnoreCase);
+
+    private static string? ExtractVolatileDefaultSql(string? defaultSql)
+    {
+        if (string.IsNullOrWhiteSpace(defaultSql)) return null;
+        if (defaultSql.Contains("NEWID", StringComparison.OrdinalIgnoreCase)) return "NEWID()";
+        if (defaultSql.Contains("NEWSEQUENTIALID", StringComparison.OrdinalIgnoreCase)) return "NEWSEQUENTIALID()";
+        if (defaultSql.Contains("RAND(", StringComparison.OrdinalIgnoreCase)) return "RAND()";
+        return null;
+    }
+
+    private static bool IsCascadeReferentialAction(ArgumentSyntax? onDeleteArg)
+    {
+        if (onDeleteArg is null) return false;
+        var text = onDeleteArg.Expression.ToString();
+        return text.EndsWith(".Cascade", StringComparison.Ordinal) || text == "Cascade";
+    }
+
+    private static bool IsExplicitlyNonClustered(InvocationExpressionSyntax keyOrPk)
+    {
+        SyntaxNode node = keyOrPk;
+        while (node.Parent is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Annotation" } member
+            && member.Parent is InvocationExpressionSyntax annotation)
+        {
+            var annArgs = annotation.ArgumentList.Arguments;
+            if (annArgs.Count >= 2
+                && annArgs[0].Expression is LiteralExpressionSyntax nameLit
+                && nameLit.Token.ValueText == "SqlServer:Clustered"
+                && annArgs[1].Expression.IsKind(SyntaxKind.FalseLiteralExpression))
+            {
+                return true;
+            }
+            node = annotation;
+        }
+        return false;
+    }
+
+    private static bool IsExplicitlyClustered(InvocationExpressionSyntax createIndex)
+    {
+        SyntaxNode node = createIndex;
+        while (node.Parent is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Annotation" } member
+            && member.Parent is InvocationExpressionSyntax annotation)
+        {
+            var annArgs = annotation.ArgumentList.Arguments;
+            if (annArgs.Count >= 2
+                && annArgs[0].Expression is LiteralExpressionSyntax nameLit
+                && nameLit.Token.ValueText == "SqlServer:Clustered"
+                && annArgs[1].Expression.IsKind(SyntaxKind.TrueLiteralExpression))
+            {
+                return true;
+            }
+            node = annotation;
+        }
+        return false;
     }
 
     private static Dictionary<string, string> CollectStringConstants(SyntaxNode root)

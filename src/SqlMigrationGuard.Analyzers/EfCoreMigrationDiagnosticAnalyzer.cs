@@ -58,9 +58,31 @@ public sealed class EfCoreMigrationDiagnosticAnalyzer : DiagnosticAnalyzer
     public static readonly DiagnosticDescriptor SMG020 = Create("SMG020", "CREATE TABLE missing PRIMARY KEY",
         "{0} Define an explicit PRIMARY KEY constraint on every table created in migrations.", DiagnosticSeverity.Warning);
 
+    public static readonly DiagnosticDescriptor SMG021 = Create("SMG021", "Column length narrowing or precision reduction",
+        "{0} Pre-check MAX(LEN(col)) or use an expand-and-contract shadow column to prevent truncation failure.", DiagnosticSeverity.Warning);
+
+    public static readonly DiagnosticDescriptor SMG022 = Create("SMG022", "Clustered index or PRIMARY KEY on random UNIQUEIDENTIFIER",
+        "{0} Use DEFAULT NEWSEQUENTIALID() / Guid.CreateVersion7() or mark the GUID key NONCLUSTERED.", DiagnosticSeverity.Warning);
+
+    public static readonly DiagnosticDescriptor SMG024 = Create("SMG024", "Constraint or trigger left disabled or re-enabled untrusted",
+        "{0} Re-enable constraints with WITH CHECK CHECK CONSTRAINT and re-enable triggers before exiting.", DiagnosticSeverity.Error);
+
+    public static readonly DiagnosticDescriptor SMG025 = Create("SMG025", "NOT NULL column added with non-deterministic row-rewriting default",
+        "{0} Add the column as NULL first, backfill in TOP (5000) batches, then enforce NOT NULL.", DiagnosticSeverity.Warning);
+
+    public static readonly DiagnosticDescriptor SMG026 = Create("SMG026", "Destructive DROP VIEW / PROCEDURE / FUNCTION without replacement",
+        "{0} Prefer CREATE OR ALTER / CREATE OR REPLACE or decouple callers one release before dropping.", DiagnosticSeverity.Warning);
+
+    public static readonly DiagnosticDescriptor SMG027 = Create("SMG027", "SQL Server ALTER INDEX REBUILD without ONLINE = ON",
+        "{0} Add WITH (ONLINE = ON) or use ALTER INDEX ... REORGANIZE to avoid blocking table locks.", DiagnosticSeverity.Warning);
+
+    public static readonly DiagnosticDescriptor SMG029 = Create("SMG029", "Foreign key with ON DELETE CASCADE added to existing table",
+        "{0} Prefer ReferentialAction.Restrict / NoAction on populated tables to avoid cascade lock escalation.", DiagnosticSeverity.Warning);
+
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(
         SMG001, SMG002, SMG003, SMG004, SMG005, SMG006, SMG007, SMG008,
-        SMG010, SMG012, SMG015, SMG017, SMG018, SMG019, SMG020);
+        SMG010, SMG012, SMG015, SMG017, SMG018, SMG019, SMG020,
+        SMG021, SMG022, SMG024, SMG025, SMG026, SMG027, SMG029);
 
     private static DiagnosticDescriptor Create(string id, string title, string messageFormat, DiagnosticSeverity severity) =>
         new(id, title, messageFormat, Category, severity, isEnabledByDefault: true, helpLinkUri: HelpBase + id);
@@ -94,12 +116,14 @@ public sealed class EfCoreMigrationDiagnosticAnalyzer : DiagnosticAnalyzer
         var fullText = sourceText.ToString();
         var lines = fullText.Replace("\r\n", "\n").Split('\n');
 
-        var constants = CollectConstants(method.SyntaxTree.GetRoot(context.CancellationToken));
+        var root = method.SyntaxTree.GetRoot(context.CancellationToken);
+        var constants = CollectConstants(root);
         var createdTables = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var indexedColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var nonSequentialGuids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var indexSignatures = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        var database = EfCoreColumnChange.DetectDatabase(method.SyntaxTree.GetRoot(context.CancellationToken));
-        var pendingFks = new List<(InvocationExpressionSyntax Node, string? Table, List<string> Columns, int Line)>();
+        var database = EfCoreColumnChange.DetectDatabase(root);
+        var pendingFks = new List<(InvocationExpressionSyntax Node, string? Table, List<string> Columns, bool HasCascade, int Line)>();
 
         // A primary key or unique constraint has an index of its own, searchable by its leading column.
         void RecordKey(string tbl, IEnumerable<string> columns)
@@ -109,7 +133,7 @@ public sealed class EfCoreMigrationDiagnosticAnalyzer : DiagnosticAnalyzer
                 indexedColumns.Add(tbl + "." + leading);
         }
 
-        // First pass: collect created tables and indexes so order within Up() is handled accurately.
+        // First pass: collect created tables, non-sequential GUID columns, and indexes so order within Up() is handled accurately.
         foreach (var invocation in method.DescendantNodes().OfType<InvocationExpressionSyntax>())
         {
             var name = GetMethodName(invocation);
@@ -120,14 +144,30 @@ public sealed class EfCoreMigrationDiagnosticAnalyzer : DiagnosticAnalyzer
 
             if (name == "CreateTable")
             {
-                var tbl = NormalizeId(GetStringArg(args, "name", 0, constants));
+                var rawTbl = GetStringArg(args, "name", 0, constants);
+                var tbl = NormalizeId(rawTbl);
                 if (!string.IsNullOrEmpty(tbl) && !createdTables.ContainsKey(tbl))
                     createdTables[tbl] = line;
+
+                CollectNonSequentialGuidsFromCreateTable(invocation, tbl, database, constants, nonSequentialGuids);
 
                 foreach (var key in GetArgument(args, "constraints", -1)?.Expression.DescendantNodes().OfType<InvocationExpressionSyntax>() ?? [])
                 {
                     if (GetMethodName(key) is "PrimaryKey" or "UniqueConstraint")
                         RecordKey(tbl, GetKeyColumns(key));
+                }
+            }
+            else if (name == "AddColumn")
+            {
+                var col = NormalizeId(GetStringArg(args, "name", 0, constants));
+                var tbl = NormalizeId(GetStringArg(args, "table", 1, constants));
+                var typeArg = GetStringArg(args, "type", -1, constants);
+                var defaultSql = GetStringArg(args, "defaultValueSql", -1, constants);
+                if (!string.IsNullOrEmpty(tbl) && !string.IsNullOrEmpty(col)
+                    && IsSqlServerGuidColumn(invocation, typeArg, database)
+                    && !ContainsNewSequentialId(defaultSql))
+                {
+                    nonSequentialGuids.Add(tbl + "." + col);
                 }
             }
             else if (name is "AddPrimaryKey" or "AddUniqueConstraint")
@@ -163,18 +203,38 @@ public sealed class EfCoreMigrationDiagnosticAnalyzer : DiagnosticAnalyzer
                 case "CreateTable":
                 {
                     var tbl = GetStringArg(args, "name", 0, constants) ?? string.Empty;
+                    var normTbl = NormalizeId(tbl);
                     var constraintsArg = GetArgument(args, "constraints", -1);
-                    var hasPk = constraintsArg != null
-                        && constraintsArg.Expression.DescendantNodes()
+                    var pkCalls = constraintsArg != null
+                        ? constraintsArg.Expression.DescendantNodes()
                             .OfType<InvocationExpressionSyntax>()
-                            .Any(inv => GetMethodName(inv) == "PrimaryKey");
+                            .Where(inv => GetMethodName(inv) == "PrimaryKey")
+                            .ToList()
+                        : new List<InvocationExpressionSyntax>();
 
-                    if (!hasPk)
+                    if (pkCalls.Count == 0)
                     {
                         ReportIfNotSuppressed(context, SMG020, invocation, lines, line,
                             string.IsNullOrEmpty(tbl)
                                 ? "CREATE TABLE defines no PRIMARY KEY constraint."
                                 : $"Table '{tbl}' is created without a PRIMARY KEY constraint.");
+                    }
+                    else
+                    {
+                        foreach (var pk in pkCalls)
+                        {
+                            var pkCols = GetKeyColumns(pk).ToList();
+                            if (!IsExplicitlyNonClustered(pk) && pkCols.Count > 0 && !string.IsNullOrEmpty(normTbl))
+                            {
+                                var lead = NormalizeId(pkCols[0]);
+                                if (nonSequentialGuids.Contains(normTbl + "." + lead))
+                                {
+                                    var pkLine = GetLineNumber(pk);
+                                    ReportIfNotSuppressed(context, SMG022, pk, lines, pkLine,
+                                        $"Table '{tbl}' defines a clustered PRIMARY KEY on UNIQUEIDENTIFIER column '{pkCols[0]}' without NEWSEQUENTIALID().");
+                                }
+                            }
+                        }
                     }
                     break;
                 }
@@ -209,8 +269,9 @@ public sealed class EfCoreMigrationDiagnosticAnalyzer : DiagnosticAnalyzer
                         && createdLine <= line;
 
                     var isNotNull = IsBoolFalse(args, "nullable");
+                    var defaultSql = GetStringArg(args, "defaultValueSql", -1, constants);
                     var hasDefault = HasNamed(args, "defaultValue")
-                        || HasNamed(args, "defaultValueSql")
+                        || defaultSql != null
                         || HasNamed(args, "computedColumnSql")
                         || IsGeneratedByDatabase(invocation);
 
@@ -218,6 +279,13 @@ public sealed class EfCoreMigrationDiagnosticAnalyzer : DiagnosticAnalyzer
                     {
                         ReportIfNotSuppressed(context, SMG004, invocation, lines, line,
                             $"EF Core AddColumn '{col}' on '{tbl}' specifies nullable: false without defaultValue or defaultValueSql.");
+                    }
+
+                    var volatileFn = isNotNull ? ExtractVolatileDefaultSql(defaultSql) : null;
+                    if (volatileFn != null && !isNewTable)
+                    {
+                        ReportIfNotSuppressed(context, SMG025, invocation, lines, line,
+                            $"Adding NOT NULL column '{col}' on '{tbl}' with {volatileFn} rewrites every row under a Sch-M lock.");
                     }
 
                     var typeArg = GetStringArg(args, "type", -1, constants);
@@ -238,20 +306,31 @@ public sealed class EfCoreMigrationDiagnosticAnalyzer : DiagnosticAnalyzer
                         && createdTables.TryGetValue(tbl, out var createdLine)
                         && createdLine <= line;
 
-                    if (!isNewTable && !EfCoreColumnChange.IsMetadataOnly(invocation, database))
+                    if (!isNewTable)
                     {
-                        ReportIfNotSuppressed(context, SMG006, invocation, lines, line,
-                            string.IsNullOrEmpty(col)
-                                ? "Migration alters an existing column definition."
-                                : $"Migration alters existing column '{col}'.");
+                        if (!EfCoreColumnChange.IsMetadataOnly(invocation, database))
+                        {
+                            ReportIfNotSuppressed(context, SMG006, invocation, lines, line,
+                                string.IsNullOrEmpty(col)
+                                    ? "Migration alters an existing column definition."
+                                    : $"Migration alters existing column '{col}'.");
+                        }
+
+                        if (EfCoreColumnChange.TryDescribeNarrowing(invocation, out var narrowingDetail))
+                        {
+                            ReportIfNotSuppressed(context, SMG021, invocation, lines, line, narrowingDetail);
+                        }
                     }
                     break;
                 }
 
                 case "CreateIndex":
                 {
-                    var tbl = NormalizeId(GetStringArg(args, "table", 1, constants));
-                    var cols = GetStringOrArrayArg(args, "column", "columns", constants)
+                    var rawTbl = GetStringArg(args, "table", 1, constants);
+                    var tbl = NormalizeId(rawTbl);
+                    var rawIdx = GetStringArg(args, "name", 0, constants);
+                    var rawCols = GetStringOrArrayArg(args, "column", "columns", constants);
+                    var cols = rawCols
                         .Select(NormalizeId)
                         .Where(c => !string.IsNullOrEmpty(c))
                         .ToList();
@@ -260,11 +339,34 @@ public sealed class EfCoreMigrationDiagnosticAnalyzer : DiagnosticAnalyzer
                     {
                         var sig = $"{tbl}({string.Join(",", cols)})";
                         var isDuplicate = indexSignatures.ContainsKey(sig);
-                        indexSignatures[sig] = NormalizeId(GetStringArg(args, "name", 0, constants));
+                        indexSignatures[sig] = NormalizeId(rawIdx);
                         if (isDuplicate)
                         {
                             ReportIfNotSuppressed(context, SMG019, invocation, lines, line,
                                 $"Duplicate index on {sig} detected in the same migration.");
+                        }
+
+                        if (IsExplicitlyClustered(invocation) && nonSequentialGuids.Contains(tbl + "." + cols[0]))
+                        {
+                            ReportIfNotSuppressed(context, SMG022, invocation, lines, line,
+                                $"Table '{rawTbl}' defines a clustered index on UNIQUEIDENTIFIER column '{rawCols[0]}' without NEWSEQUENTIALID().");
+                        }
+                    }
+                    break;
+                }
+
+                case "AddPrimaryKey":
+                {
+                    var rawTbl = GetStringArg(args, "table", 1, constants);
+                    var tbl = NormalizeId(rawTbl);
+                    var rawCols = GetStringOrArrayArg(args, "column", "columns", constants);
+                    if (!IsExplicitlyNonClustered(invocation) && !string.IsNullOrEmpty(tbl) && rawCols.Count > 0)
+                    {
+                        var lead = NormalizeId(rawCols[0]);
+                        if (nonSequentialGuids.Contains(tbl + "." + lead))
+                        {
+                            ReportIfNotSuppressed(context, SMG022, invocation, lines, line,
+                                $"Table '{rawTbl}' defines a clustered PRIMARY KEY on UNIQUEIDENTIFIER column '{rawCols[0]}' without NEWSEQUENTIALID().");
                         }
                     }
                     break;
@@ -274,7 +376,8 @@ public sealed class EfCoreMigrationDiagnosticAnalyzer : DiagnosticAnalyzer
                 {
                     var tbl = GetStringArg(args, "table", 1, constants);
                     var cols = GetStringOrArrayArg(args, "column", "columns", constants);
-                    pendingFks.Add((invocation, tbl, cols, line));
+                    var hasCascade = IsCascadeReferentialAction(GetArgument(args, "onDelete", -1));
+                    pendingFks.Add((invocation, tbl, cols, hasCascade, line));
                     break;
                 }
 
@@ -317,6 +420,10 @@ public sealed class EfCoreMigrationDiagnosticAnalyzer : DiagnosticAnalyzer
         foreach (var fk in pendingFks)
         {
             var normTbl = NormalizeId(fk.Table);
+            var isNewTable = !string.IsNullOrEmpty(normTbl)
+                && createdTables.TryGetValue(normTbl, out var createdLine)
+                && createdLine <= fk.Line;
+
             var allIndexed = fk.Columns.Count > 0 && fk.Columns.All(c =>
             {
                 var normCol = NormalizeId(c);
@@ -329,6 +436,13 @@ public sealed class EfCoreMigrationDiagnosticAnalyzer : DiagnosticAnalyzer
                 var label = fk.Columns.Count > 0 ? string.Join(", ", fk.Columns) : "foreign key";
                 ReportIfNotSuppressed(context, SMG007, fk.Node, lines, fk.Line,
                     $"Foreign key on '{label}' has no matching CreateIndex in this migration.");
+            }
+
+            if (fk.HasCascade && !isNewTable)
+            {
+                var label = fk.Columns.Count > 0 ? string.Join(", ", fk.Columns) : "foreign key";
+                ReportIfNotSuppressed(context, SMG029, fk.Node, lines, fk.Line,
+                    $"Foreign key on '{fk.Table}' ({label}) enables ON DELETE CASCADE on an existing table.");
             }
         }
     }
@@ -356,10 +470,128 @@ public sealed class EfCoreMigrationDiagnosticAnalyzer : DiagnosticAnalyzer
             "Embedded CREATE INDEX omits WITH (ONLINE = ON) / CONCURRENTLY.");
         Report(SMG012, parsed.DynamicSqlCalls.Count > 0, "Embedded migrationBuilder.Sql() executes dynamic SQL.");
         Report(SMG018, parsed.SelectStars.Count > 0, "Embedded migrationBuilder.Sql() uses SELECT * in a view or INSERT.");
+        Report(SMG022, parsed.ClusteredGuidKeys.Count > 0, "Embedded migrationBuilder.Sql() creates a clustered key on a non-sequential UNIQUEIDENTIFIER.");
+        Report(SMG024, parsed.DisabledConstraintsOrTriggers.Count > 0, "Embedded migrationBuilder.Sql() leaves a constraint or trigger disabled or untrusted.");
+        Report(SMG025,
+            parsed.AddColumns.Any(c => c.IsNotNull && !string.IsNullOrEmpty(c.VolatileDefaultFunction) && !parsed.WasTableCreatedEarlier(c.TableName, c.LineNumber)),
+            "Embedded migrationBuilder.Sql() adds a NOT NULL column with a non-deterministic row-rewriting default.");
+        Report(SMG026,
+            parsed.DroppedObjects.Any(o => !parsed.WasObjectCreatedOrReplaced(o.ObjectKind, o.ObjectName)),
+            "Embedded migrationBuilder.Sql() drops a view, procedure, or function without recreating it.");
+        Report(SMG027,
+            parsed.IndexRebuilds.Any(r => !r.HasOnlineOn && !parsed.WasTableCreatedEarlier(r.TableName, r.LineNumber)),
+            "Embedded ALTER INDEX REBUILD omits WITH (ONLINE = ON).");
+        Report(SMG029,
+            parsed.AddForeignKeys.Any(f => f.HasCascadeDelete && !parsed.WasTableCreatedEarlier(f.TableName, f.LineNumber)),
+            "Embedded migrationBuilder.Sql() adds a foreign key with ON DELETE CASCADE on an existing table.");
 
         var unbounded = parsed.Mutations.FirstOrDefault(m => !m.HasWhereClause);
         Report(SMG010, unbounded != null,
             $"Embedded migrationBuilder.Sql() executes an unbounded {unbounded?.Verb} without a WHERE clause.");
+    }
+
+    private static void CollectNonSequentialGuidsFromCreateTable(
+        InvocationExpressionSyntax createTable,
+        string normTableName,
+        EfCoreColumnChange.Database database,
+        Dictionary<string, string> constants,
+        HashSet<string> nonSequentialGuids)
+    {
+        if (string.IsNullOrEmpty(normTableName)) return;
+        var colsArg = GetArgument(createTable.ArgumentList.Arguments, "columns", 1);
+        if (colsArg == null) return;
+
+        foreach (var prop in colsArg.Expression.DescendantNodes().OfType<AnonymousObjectMemberDeclaratorSyntax>())
+        {
+            if (prop.Expression is not InvocationExpressionSyntax colCall || GetMethodName(colCall) != "Column")
+                continue;
+
+            var colArgs = colCall.ArgumentList.Arguments;
+            var explicitName = GetStringArg(colArgs, "name", -1, constants);
+            var colName = NormalizeId(explicitName ?? prop.NameEquals?.Name.Identifier.ValueText);
+            if (string.IsNullOrEmpty(colName)) continue;
+
+            var typeArg = GetStringArg(colArgs, "type", -1, constants);
+            var defaultSql = GetStringArg(colArgs, "defaultValueSql", -1, constants);
+            if (IsSqlServerGuidColumn(colCall, typeArg, database) && !ContainsNewSequentialId(defaultSql))
+                nonSequentialGuids.Add(normTableName + "." + colName);
+        }
+    }
+
+    private static bool IsSqlServerGuidColumn(
+        InvocationExpressionSyntax columnCall,
+        string? typeArg,
+        EfCoreColumnChange.Database database)
+    {
+        if (typeArg != null && string.Equals(typeArg, "uniqueidentifier", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (database != EfCoreColumnChange.Database.SqlServer)
+            return false;
+
+        if (columnCall.Expression is MemberAccessExpressionSyntax { Name: GenericNameSyntax { TypeArgumentList.Arguments.Count: 1 } generic })
+        {
+            var clr = generic.TypeArgumentList.Arguments[0].ToString().TrimEnd('?');
+            return clr is "Guid" or "System.Guid";
+        }
+        return false;
+    }
+
+    private static bool ContainsNewSequentialId(string? defaultSql) =>
+        defaultSql != null && defaultSql.IndexOf("NEWSEQUENTIALID", StringComparison.OrdinalIgnoreCase) >= 0;
+
+    private static string? ExtractVolatileDefaultSql(string? defaultSql)
+    {
+        if (defaultSql == null || defaultSql.Length == 0) return null;
+        if (defaultSql.IndexOf("NEWID", StringComparison.OrdinalIgnoreCase) >= 0) return "NEWID()";
+        if (defaultSql.IndexOf("NEWSEQUENTIALID", StringComparison.OrdinalIgnoreCase) >= 0) return "NEWSEQUENTIALID()";
+        if (defaultSql.IndexOf("RAND(", StringComparison.OrdinalIgnoreCase) >= 0) return "RAND()";
+        return null;
+    }
+
+    private static bool IsCascadeReferentialAction(ArgumentSyntax? onDeleteArg)
+    {
+        if (onDeleteArg == null) return false;
+        var text = onDeleteArg.Expression.ToString();
+        return text.EndsWith(".Cascade", StringComparison.Ordinal) || text == "Cascade";
+    }
+
+    private static bool IsExplicitlyNonClustered(InvocationExpressionSyntax keyOrPk)
+    {
+        SyntaxNode node = keyOrPk;
+        while (node.Parent is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Annotation" } member
+            && member.Parent is InvocationExpressionSyntax annotation)
+        {
+            var annArgs = annotation.ArgumentList.Arguments;
+            if (annArgs.Count >= 2
+                && annArgs[0].Expression is LiteralExpressionSyntax nameLit
+                && nameLit.Token.ValueText == "SqlServer:Clustered"
+                && annArgs[1].Expression.IsKind(SyntaxKind.FalseLiteralExpression))
+            {
+                return true;
+            }
+            node = annotation;
+        }
+        return false;
+    }
+
+    private static bool IsExplicitlyClustered(InvocationExpressionSyntax createIndex)
+    {
+        SyntaxNode node = createIndex;
+        while (node.Parent is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Annotation" } member
+            && member.Parent is InvocationExpressionSyntax annotation)
+        {
+            var annArgs = annotation.ArgumentList.Arguments;
+            if (annArgs.Count >= 2
+                && annArgs[0].Expression is LiteralExpressionSyntax nameLit
+                && nameLit.Token.ValueText == "SqlServer:Clustered"
+                && annArgs[1].Expression.IsKind(SyntaxKind.TrueLiteralExpression))
+            {
+                return true;
+            }
+            node = annotation;
+        }
+        return false;
     }
 
     private static void ReportIfNotSuppressed(
@@ -512,6 +744,15 @@ public sealed class EfCoreMigrationDiagnosticAnalyzer : DiagnosticAnalyzer
 
         if (expr is IdentifierNameSyntax id && constants != null && constants.TryGetValue(id.Identifier.ValueText, out var val))
             return val;
+
+        if (expr is InvocationExpressionSyntax inv
+            && inv.Expression is IdentifierNameSyntax { Identifier.ValueText: "nameof" }
+            && inv.ArgumentList.Arguments.Count == 1)
+        {
+            var argExpr = inv.ArgumentList.Arguments[0].Expression;
+            if (argExpr is IdentifierNameSyntax nameId) return nameId.Identifier.ValueText;
+            if (argExpr is MemberAccessExpressionSyntax mem) return mem.Name.Identifier.ValueText;
+        }
 
         if (expr is BinaryExpressionSyntax bin && bin.IsKind(SyntaxKind.AddExpression))
         {

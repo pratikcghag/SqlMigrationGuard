@@ -12,6 +12,8 @@ public static class TSqlAstAnalyzer
     public static ParsedMigration Parse(string sql)
     {
         var parsed = new ParsedMigration { UsedAstParser = true };
+        SqlStatementScanner.PopulateEfMigrationBlocks(parsed, sql);
+
         var temporaryTables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var parser = new TSql160Parser(initialQuotedIdentifiers: true);
         using var reader = new StringReader(sql);
@@ -19,7 +21,9 @@ public static class TSqlAstAnalyzer
 
         var calls = new ProcedureCallCollector();
         fragment?.Accept(calls);
-        fragment?.Accept(new MigrationScriptDomVisitor(parsed, calls.Names));
+        var visitor = new MigrationScriptDomVisitor(parsed, calls.Names);
+        fragment?.Accept(visitor);
+        visitor.FlushPendingDisabledState();
 
         if (errors.Count > 0)
             SqlStatementScanner.Supplement(parsed, sql, temporaryTables);
@@ -59,13 +63,46 @@ public static class TSqlAstAnalyzer
     private sealed class MigrationScriptDomVisitor(ParsedMigration target, ISet<string> calledProcedures) : TSqlFragmentVisitor
     {
         private int _loopDepth;
+        private readonly List<(string Kind, string? Table, string Name, int Line)> _disabledItems = [];
 
-        public override void ExplicitVisit(CreateProcedureStatement node) => ReadProcedure(node);
+        public void FlushPendingDisabledState()
+        {
+            foreach (var item in _disabledItems)
+            {
+                target.DisabledConstraintsOrTriggers.Add(
+                    new DisabledConstraintOrTriggerOp(item.Kind, item.Table, item.Name, ReEnabledUntrusted: false, item.Line));
+            }
+            _disabledItems.Clear();
+        }
+
+        public override void ExplicitVisit(CreateProcedureStatement node)
+        {
+            target.RecordCreatedObject("PROCEDURE", node.ProcedureReference?.Name?.BaseIdentifier?.Value);
+            ReadProcedure(node);
+        }
+
         public override void ExplicitVisit(AlterProcedureStatement node) => ReadProcedure(node);
-        public override void ExplicitVisit(CreateOrAlterProcedureStatement node) => ReadProcedure(node);
-        public override void ExplicitVisit(CreateFunctionStatement node) => ReadRoutineBody(node);
+
+        public override void ExplicitVisit(CreateOrAlterProcedureStatement node)
+        {
+            target.RecordCreatedObject("PROCEDURE", node.ProcedureReference?.Name?.BaseIdentifier?.Value);
+            ReadProcedure(node);
+        }
+
+        public override void ExplicitVisit(CreateFunctionStatement node)
+        {
+            target.RecordCreatedObject("FUNCTION", node.Name?.BaseIdentifier?.Value);
+            ReadRoutineBody(node);
+        }
+
         public override void ExplicitVisit(AlterFunctionStatement node) => ReadRoutineBody(node);
-        public override void ExplicitVisit(CreateOrAlterFunctionStatement node) => ReadRoutineBody(node);
+
+        public override void ExplicitVisit(CreateOrAlterFunctionStatement node)
+        {
+            target.RecordCreatedObject("FUNCTION", node.Name?.BaseIdentifier?.Value);
+            ReadRoutineBody(node);
+        }
+
         public override void ExplicitVisit(CreateTriggerStatement node) => ReadRoutineBody(node);
         public override void ExplicitVisit(AlterTriggerStatement node) => ReadRoutineBody(node);
         public override void ExplicitVisit(CreateOrAlterTriggerStatement node) => ReadRoutineBody(node);
@@ -98,33 +135,52 @@ public static class TSqlAstAnalyzer
             target.RecordDdl(node.StartLine);
 
             var hasPk = false;
-            if (node.Definition?.TableConstraints is not null)
-            {
-                var keys = node.Definition.TableConstraints.OfType<UniqueConstraintDefinition>().ToList();
-                hasPk = keys.Any(c => c.IsPrimaryKey);
-                foreach (var key in keys)
-                    target.RecordKey(tableName, KeyColumns(key));
-            }
-
             if (node.Definition?.ColumnDefinitions is not null)
             {
                 foreach (var col in node.Definition.ColumnDefinitions)
                 {
+                    var colName = col.ColumnIdentifier?.Value ?? string.Empty;
+                    target.RecordColumnType(tableName, colName, ExtractSqlTypeSpec(col.DataType));
+
+                    var isNonSequentialGuid = IsUniqueIdentifierType(col.DataType) && !HasNewSequentialIdDefault(col);
+                    if (isNonSequentialGuid)
+                        target.RecordNonSequentialGuidColumn(tableName, colName);
+
                     var columnKeys = col.Constraints.OfType<UniqueConstraintDefinition>().ToList();
                     if (columnKeys.Count > 0)
-                        target.RecordKey(tableName, [col.ColumnIdentifier?.Value]);
-                    if (columnKeys.Any(c => c.IsPrimaryKey))
+                        target.RecordKey(tableName, [colName]);
+                    foreach (var pk in columnKeys.Where(c => c.IsPrimaryKey))
+                    {
                         hasPk = true;
+                        if (pk.Clustered != false && isNonSequentialGuid)
+                            target.ClusteredGuidKeys.Add(new ClusteredGuidKeyOp(tableName ?? string.Empty, colName, "PRIMARY KEY", pk.StartLine));
+                    }
 
                     if (IsUnboundedMaxType(col.DataType))
                     {
                         target.AddColumns.Add(new AddColumnOp(
                             tableName ?? string.Empty,
-                            col.ColumnIdentifier?.Value ?? string.Empty,
+                            colName,
                             IsNotNull: false,
                             HasDefaultOrIdentity: true,
                             IsUnboundedMax: true,
                             col.StartLine));
+                    }
+                }
+            }
+
+            if (node.Definition?.TableConstraints is not null)
+            {
+                var keys = node.Definition.TableConstraints.OfType<UniqueConstraintDefinition>().ToList();
+                hasPk |= keys.Any(c => c.IsPrimaryKey);
+                foreach (var key in keys)
+                {
+                    var keyCols = KeyColumns(key).ToList();
+                    target.RecordKey(tableName, keyCols);
+                    if (key.IsPrimaryKey && key.Clustered != false && keyCols.Count > 0 && !string.IsNullOrEmpty(keyCols[0])
+                        && target.IsNonSequentialGuidColumn(tableName, keyCols[0]))
+                    {
+                        target.ClusteredGuidKeys.Add(new ClusteredGuidKeyOp(tableName ?? string.Empty, keyCols[0]!, "PRIMARY KEY", key.StartLine));
                     }
                 }
             }
@@ -140,6 +196,30 @@ public static class TSqlAstAnalyzer
             {
                 target.DropTables.Add(new DropTableOp(obj.BaseIdentifier?.Value ?? string.Empty, node.StartLine));
             }
+            base.Visit(node);
+        }
+
+        public override void Visit(DropViewStatement node)
+        {
+            target.RecordDdl(node.StartLine);
+            foreach (var obj in node.Objects)
+                target.DroppedObjects.Add(new DropObjectOp("VIEW", obj.BaseIdentifier?.Value ?? string.Empty, node.StartLine));
+            base.Visit(node);
+        }
+
+        public override void Visit(DropProcedureStatement node)
+        {
+            target.RecordDdl(node.StartLine);
+            foreach (var obj in node.Objects)
+                target.DroppedObjects.Add(new DropObjectOp("PROCEDURE", obj.BaseIdentifier?.Value ?? string.Empty, node.StartLine));
+            base.Visit(node);
+        }
+
+        public override void Visit(DropFunctionStatement node)
+        {
+            target.RecordDdl(node.StartLine);
+            foreach (var obj in node.Objects)
+                target.DroppedObjects.Add(new DropObjectOp("FUNCTION", obj.BaseIdentifier?.Value ?? string.Empty, node.StartLine));
             base.Visit(node);
         }
 
@@ -173,20 +253,30 @@ public static class TSqlAstAnalyzer
             {
                 foreach (var col in node.Definition.ColumnDefinitions)
                 {
+                    var colName = col.ColumnIdentifier?.Value ?? string.Empty;
+                    var typeSpec = ExtractSqlTypeSpec(col.DataType);
+                    target.RecordColumnType(tableName, colName, typeSpec);
+
+                    if (IsUniqueIdentifierType(col.DataType) && !HasNewSequentialIdDefault(col))
+                        target.RecordNonSequentialGuidColumn(tableName, colName);
+
                     var isNotNull = col.Constraints.OfType<NullableConstraintDefinition>().Any(c => !c.Nullable);
                     var hasDefault = col.DefaultConstraint is not null
                         || col.IdentityOptions is not null
                         || col.ComputedColumnExpression is not null
                         || col.Constraints.OfType<DefaultConstraintDefinition>().Any();
                     var isMax = IsUnboundedMaxType(col.DataType);
+                    var volatileDefault = isNotNull ? FindVolatileDefaultFunction(col) : null;
 
                     target.AddColumns.Add(new AddColumnOp(
                         tableName,
-                        col.ColumnIdentifier?.Value ?? string.Empty,
+                        colName,
                         isNotNull,
                         hasDefault,
                         isMax,
-                        col.StartLine));
+                        col.StartLine,
+                        VolatileDefaultFunction: volatileDefault,
+                        TypeSpec: typeSpec));
                 }
             }
 
@@ -199,12 +289,21 @@ public static class TSqlAstAnalyzer
                     target.AddConstraints.Add(new AddConstraintOp(tableName, isWithNoCheck, isPkOrDefault, constraint.StartLine));
 
                     if (constraint is UniqueConstraintDefinition key)
-                        target.RecordKey(tableName, KeyColumns(key));
+                    {
+                        var keyCols = KeyColumns(key).ToList();
+                        target.RecordKey(tableName, keyCols);
+                        if (key.IsPrimaryKey && key.Clustered != false && keyCols.Count > 0 && !string.IsNullOrEmpty(keyCols[0])
+                            && target.IsNonSequentialGuidColumn(tableName, keyCols[0]))
+                        {
+                            target.ClusteredGuidKeys.Add(new ClusteredGuidKeyOp(tableName, keyCols[0]!, "PRIMARY KEY", key.StartLine));
+                        }
+                    }
 
                     if (constraint is ForeignKeyConstraintDefinition fk)
                     {
                         var cols = fk.Columns.Select(c => c.Value).ToList();
-                        target.AddForeignKeys.Add(new AddForeignKeyOp(tableName, cols, fk.StartLine));
+                        var hasCascade = fk.DeleteAction == DeleteUpdateAction.Cascade;
+                        target.AddForeignKeys.Add(new AddForeignKeyOp(tableName, cols, fk.StartLine, HasCascadeDelete: hasCascade));
                     }
                 }
             }
@@ -215,10 +314,12 @@ public static class TSqlAstAnalyzer
         public override void Visit(AlterTableAlterColumnStatement node)
         {
             target.RecordDdl(node.StartLine);
+            var newSpec = ExtractSqlTypeSpec(node.DataType);
             target.AlterColumns.Add(new AlterColumnOp(
                 node.SchemaObjectName?.BaseIdentifier?.Value,
                 node.ColumnIdentifier?.Value,
-                node.StartLine));
+                node.StartLine,
+                NewTypeSpec: newSpec));
             base.Visit(node);
         }
 
@@ -234,6 +335,12 @@ public static class TSqlAstAnalyzer
 
             foreach (var col in cols)
                 target.RecordIndexedColumn(tableName, col);
+
+            if (node.Clustered == true && cols.Count > 0 && target.IsNonSequentialGuidColumn(tableName, cols[0]))
+            {
+                var idxLabel = string.IsNullOrEmpty(node.Name?.Value) ? "CLUSTERED INDEX" : $"CLUSTERED INDEX '{node.Name!.Value}'";
+                target.ClusteredGuidKeys.Add(new ClusteredGuidKeyOp(tableName ?? string.Empty, cols[0], idxLabel, node.StartLine));
+            }
 
             var hasOnline = node.IndexOptions.OfType<OnlineIndexOption>().Any(o => o.OptionState == OptionState.On);
             var isTSqlSyntax = node.Clustered.HasValue
@@ -251,6 +358,117 @@ public static class TSqlAstAnalyzer
                 ReplacesExisting: node.IndexOptions.OfType<IndexStateOption>().Any(o => o.OptionKind == IndexOptionKind.DropExisting && o.OptionState == OptionState.On)));
 
             base.Visit(node);
+        }
+
+        public override void Visit(AlterIndexStatement node)
+        {
+            if (node.AlterIndexType == AlterIndexType.Rebuild)
+            {
+                target.RecordDdl(node.StartLine);
+                var hasOnline = node.IndexOptions.OfType<OnlineIndexOption>().Any(o => o.OptionState == OptionState.On);
+                target.IndexRebuilds.Add(new IndexRebuildOp(
+                    node.Name?.Value ?? "ALL",
+                    node.OnName?.BaseIdentifier?.Value,
+                    hasOnline,
+                    node.StartLine));
+            }
+            base.Visit(node);
+        }
+
+        public override void Visit(AlterTableConstraintModificationStatement node)
+        {
+            target.RecordDdl(node.StartLine);
+            var tableName = node.SchemaObjectName?.BaseIdentifier?.Value;
+            var normTbl = ParsedMigration.NormalizeIdentifier(tableName);
+            var names = node.All ? new List<string> { "ALL" } : node.ConstraintNames.Select(n => n.Value).ToList();
+
+            if (node.ConstraintEnforcement == ConstraintEnforcement.NoCheck)
+            {
+                foreach (var name in names)
+                    _disabledItems.Add(("CONSTRAINT", tableName, name, node.StartLine));
+            }
+            else if (node.ConstraintEnforcement == ConstraintEnforcement.Check)
+            {
+                var isTrustedCheck = node.ExistingRowsCheckEnforcement == ConstraintEnforcement.Check;
+                if (node.All)
+                {
+                    var hadDisabled = _disabledItems.RemoveAll(x =>
+                        x.Kind == "CONSTRAINT"
+                        && string.Equals(ParsedMigration.NormalizeIdentifier(x.Table), normTbl, StringComparison.OrdinalIgnoreCase)) > 0;
+                    if (hadDisabled && !isTrustedCheck)
+                    {
+                        target.DisabledConstraintsOrTriggers.Add(
+                            new DisabledConstraintOrTriggerOp("CONSTRAINT", tableName, "ALL", ReEnabledUntrusted: true, node.StartLine));
+                    }
+                }
+                else
+                {
+                    foreach (var name in names)
+                    {
+                        var removed = _disabledItems.RemoveAll(x =>
+                            x.Kind == "CONSTRAINT"
+                            && string.Equals(ParsedMigration.NormalizeIdentifier(x.Table), normTbl, StringComparison.OrdinalIgnoreCase)
+                            && (string.Equals(x.Name, "ALL", StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(ParsedMigration.NormalizeIdentifier(x.Name), ParsedMigration.NormalizeIdentifier(name), StringComparison.OrdinalIgnoreCase))) > 0;
+                        if (removed && !isTrustedCheck)
+                        {
+                            target.DisabledConstraintsOrTriggers.Add(
+                                new DisabledConstraintOrTriggerOp("CONSTRAINT", tableName, name, ReEnabledUntrusted: true, node.StartLine));
+                        }
+                    }
+                }
+            }
+            base.Visit(node);
+        }
+
+        public override void Visit(AlterTableTriggerModificationStatement node)
+        {
+            target.RecordDdl(node.StartLine);
+            var tableName = node.SchemaObjectName?.BaseIdentifier?.Value;
+            var names = node.All ? new List<string> { "ALL" } : node.TriggerNames.Select(n => n.Value).ToList();
+            RecordTriggerStateChange(tableName, names, node.All, node.TriggerEnforcement == TriggerEnforcement.Disable, node.StartLine);
+            base.Visit(node);
+        }
+
+        public override void Visit(EnableDisableTriggerStatement node)
+        {
+            if (node.TriggerObject?.TriggerScope == TriggerScope.Normal)
+            {
+                target.RecordDdl(node.StartLine);
+                var tableName = node.TriggerObject.Name?.BaseIdentifier?.Value;
+                var names = node.All ? new List<string> { "ALL" } : node.TriggerNames.Select(n => n.BaseIdentifier?.Value ?? "TRIGGER").ToList();
+                RecordTriggerStateChange(tableName, names, node.All, node.TriggerEnforcement == TriggerEnforcement.Disable, node.StartLine);
+            }
+            base.Visit(node);
+        }
+
+        private void RecordTriggerStateChange(string? tableName, List<string> names, bool isAll, bool isDisable, int line)
+        {
+            var normTbl = ParsedMigration.NormalizeIdentifier(tableName);
+            if (isDisable)
+            {
+                foreach (var name in names)
+                    _disabledItems.Add(("TRIGGER", tableName, name, line));
+                return;
+            }
+
+            if (isAll)
+            {
+                _disabledItems.RemoveAll(x =>
+                    x.Kind == "TRIGGER"
+                    && string.Equals(ParsedMigration.NormalizeIdentifier(x.Table), normTbl, StringComparison.OrdinalIgnoreCase));
+            }
+            else
+            {
+                foreach (var name in names)
+                {
+                    _disabledItems.RemoveAll(x =>
+                        x.Kind == "TRIGGER"
+                        && string.Equals(ParsedMigration.NormalizeIdentifier(x.Table), normTbl, StringComparison.OrdinalIgnoreCase)
+                        && (string.Equals(x.Name, "ALL", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(ParsedMigration.NormalizeIdentifier(x.Name), ParsedMigration.NormalizeIdentifier(name), StringComparison.OrdinalIgnoreCase)));
+                }
+            }
         }
 
         public override void Visit(DropIndexStatement node)
@@ -356,6 +574,18 @@ public static class TSqlAstAnalyzer
             base.Visit(node);
         }
 
+        public override void Visit(CreateViewStatement node)
+        {
+            target.RecordCreatedObject("VIEW", node.SchemaObjectName?.BaseIdentifier?.Value);
+            base.Visit(node);
+        }
+
+        public override void Visit(CreateOrAlterViewStatement node)
+        {
+            target.RecordCreatedObject("VIEW", node.SchemaObjectName?.BaseIdentifier?.Value);
+            base.Visit(node);
+        }
+
         // Covers CREATE VIEW, ALTER VIEW and CREATE OR ALTER VIEW.
         public override void Visit(ViewStatementBody node)
         {
@@ -385,12 +615,65 @@ public static class TSqlAstAnalyzer
             return detector.Found;
         }
 
+        private static bool IsUniqueIdentifierType(DataTypeReference? dataType) =>
+            dataType is SqlDataTypeReference { SqlDataTypeOption: SqlDataTypeOption.UniqueIdentifier };
+
+        private static bool HasNewSequentialIdDefault(ColumnDefinition col) =>
+            string.Equals(FindDefaultFunctionName(col), "NEWSEQUENTIALID", StringComparison.OrdinalIgnoreCase);
+
+        private static string? FindVolatileDefaultFunction(ColumnDefinition col)
+        {
+            var fn = FindDefaultFunctionName(col);
+            if (fn is null) return null;
+            if (string.Equals(fn, "NEWID", StringComparison.OrdinalIgnoreCase)) return "NEWID()";
+            if (string.Equals(fn, "RAND", StringComparison.OrdinalIgnoreCase)) return "RAND()";
+            if (string.Equals(fn, "NEWSEQUENTIALID", StringComparison.OrdinalIgnoreCase)) return "NEWSEQUENTIALID()";
+            return null;
+        }
+
+        private static string? FindDefaultFunctionName(ColumnDefinition col)
+        {
+            var def = col.DefaultConstraint ?? col.Constraints.OfType<DefaultConstraintDefinition>().FirstOrDefault();
+            if (def?.Expression is null) return null;
+            var finder = new DefaultFunctionFinder();
+            def.Expression.Accept(finder);
+            return finder.VolatileOrGuidFunction;
+        }
+
+        private static ColumnTypeSpec? ExtractSqlTypeSpec(DataTypeReference? dataType)
+        {
+            if (dataType is not SqlDataTypeReference sqlType) return null;
+            var typeName = sqlType.Name?.BaseIdentifier?.Value ?? sqlType.SqlDataTypeOption.ToString();
+            if (sqlType.Parameters.Count == 0)
+                return ColumnTypeSpec.TryParse(typeName);
+
+            var args = string.Join(",", sqlType.Parameters.Select(p => p is MaxLiteral ? "max" : p.Value));
+            return ColumnTypeSpec.TryParse($"{typeName}({args})");
+        }
+
         private static bool IsUnboundedMaxType(DataTypeReference? dataType)
         {
             if (dataType is not SqlDataTypeReference sqlType) return false;
             var isVarString = sqlType.SqlDataTypeOption is SqlDataTypeOption.NVarChar or SqlDataTypeOption.VarChar;
             if (!isVarString || sqlType.Parameters.Count == 0) return false;
             return sqlType.Parameters[0] is MaxLiteral;
+        }
+
+        private sealed class DefaultFunctionFinder : TSqlFragmentVisitor
+        {
+            public string? VolatileOrGuidFunction { get; private set; }
+
+            public override void Visit(FunctionCall node)
+            {
+                var name = node.FunctionName?.Value;
+                if (name is not null && (string.Equals(name, "NEWID", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(name, "NEWSEQUENTIALID", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(name, "RAND", StringComparison.OrdinalIgnoreCase)))
+                {
+                    VolatileOrGuidFunction ??= name;
+                }
+                base.Visit(node);
+            }
         }
 
         private sealed class SelectStarDetector : TSqlFragmentVisitor
